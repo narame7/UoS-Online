@@ -2081,9 +2081,14 @@ const SIDEWALK_BRICK = [[-793.7, 203.4], [-879.1, 152.0]];
 // OSM 계단 선의 끝이 차도 가운데에 찍힌 곳(차도에서 보도로 오르는 계단)은 차도 가장자리 + 30cm 에서 자른다.
 const CAR_T = new Set(['service', 'living_street', 'unclassified', 'residential', 'tertiary', 'secondary_link', 'secondary']);
 function trimStepsAtRoads(data) {
-  const cars = data.roads.filter((r) => CAR_T.has(r.t) && !r.area && r.pts.length > 1);
-  const inCar = (x, z) => cars.some((r) => {
-    const h = (roadW(r) || 4.6) / 2 + 0.3;
+  // 길마다 반폭(h)과 h 만큼 넓힌 bbox 를 미리: 그 밖 점은 토막 bbox 검사에서 어차피 다 빠진다 (결과 같음). 예전엔 물을 때마다
+  // 차도 천여 개의 토막을 다 훑어 불러오기 0.4초 남짓
+  const cars = data.roads.filter((r) => CAR_T.has(r.t) && !r.area && r.pts.length > 1).map((r) => {
+    const h = (roadW(r) || 4.6) / 2 + 0.3, xs = r.pts.map((p) => p[0]), zs = r.pts.map((p) => p[1]);
+    return { r, h, x0: Math.min(...xs) - h, x1: Math.max(...xs) + h, z0: Math.min(...zs) - h, z1: Math.max(...zs) + h };
+  });
+  const inCar = (x, z) => cars.some(({ r, h, x0, x1, z0, z1 }) => {
+    if (x < x0 || x > x1 || z < z0 || z > z1) return false;
     for (let i = 1; i < r.pts.length; i++) {
       const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i];
       if (Math.min(ax, bx) - h > x || Math.max(ax, bx) + h < x || Math.min(az, bz) - h > z || Math.max(az, bz) + h < z) continue;
