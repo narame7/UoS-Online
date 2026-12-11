@@ -18,6 +18,7 @@
 //           near [x, z]: 같은 방향 벽이 여럿일 때 이 점에 가장 가까운 벽. holes: false 면 창 자리도 덮는다. out: 벽에서 띄울 거리(m, frame3d 기둥 앞)
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+import { BoxRunNI } from './boxni.js';
 import { HAWK, HAWK_ASPECT } from './hawk.js';
 import { paintIvy } from './ivypaint.js';
 import { paintJob } from './paintjobs.js';
@@ -497,21 +498,16 @@ function boxNI(w, h, d) {
   if (!g) { g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); BOX_NI.set(k, g); }
   return g.clone();
 }
-// 옮기기만 하는 상자: g.translate 와 같은 셈을 바로 한다. translate 는 이동 행렬을 꼭짓점마다 곱해 (1·x + 0·y + 0·z + tx)·1 을 float32 로 넣고,
-// 법선은 단위 법선 행렬을 곱해 다시 늘였다 (축에 붙은 상자 법선은 그대로라 건너뛴다). 같은 차례로 더하니 값이 같다. 태양광 틀·난간 기둥 수천 개
-function boxAt(w, h, d, x, y, z) {
-  const g = boxNI(w, h, d), p = g.attributes.position.array;
-  for (let i = 0; i < p.length; i += 3) {
-    const px = p[i], py = p[i + 1], pz = p[i + 2];
-    p[i] = px + 0 * py + 0 * pz + x; p[i + 1] = 0 * px + py + 0 * pz + y; p[i + 2] = 0 * px + 0 * py + pz + z;
-  }
-  return g;
-}
 export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
   const group = new THREE.Group(); group.name = '옥상 소품';
   const byColor = {}, colliders = [];
   const matte = new Set(); // 칠한 콘크리트 (기둥): 금속 느낌 없이
-  const put = (c, g) => (byColor[c] ||= []).push(g.index ? g.toNonIndexed() : g);
+  // 옮기기만 하는 상자(태양광 틀·난간 기둥 수천 개)는 색마다 한 배열에 이어 적어 둔다 (boxni.js BoxRunNI: 상자마다 지오메트리를 만들어
+  // 합친 것과 같은 값). 그 색에 다른 지오메트리가 오면 모아 둔 상자를 먼저 넣어 합치는 차례를 지킨다 (mergeGeometries 는 차례로 이을 뿐)
+  const runs = {};
+  const flush = (c) => { if (runs[c]) { byColor[c].push(runs[c].geometry()); runs[c] = null; } };
+  const put = (c, g) => { flush(c); (byColor[c] ||= []).push(g.index ? g.toNonIndexed() : g); };
+  const putBox = (c, w, h, d, x, y, z) => { byColor[c] ||= []; (runs[c] ||= new BoxRunNI()).add(w, h, d, x, y, z); };
   for (const p of b.roofProps) {
     if (p.kind === 'chimney') {
       const [x, z] = p.at, r = p.r ?? 0.4, h = p.h ?? 2.6, cr = p.cap ?? r * 2;
@@ -524,7 +520,7 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
         const [xa, za] = p.pts[i], [xb, zb] = p.pts[i + 1], L = Math.hypot(xb - xa, zb - za), ang = Math.atan2(zb - za, xb - xa);
         for (const [yy, t] of [[h, 0.05], [h * 0.5, 0.03]]) { const g = boxNI(L + 0.05, t, t); g.rotateY(-ang); g.translate((xa + xb) / 2, top + yy, (za + zb) / 2); put(c, g); }
         const n = Math.max(1, Math.round(L / 1.5));
-        for (let k = 0; k <= n; k++) { if (k === 0 && i > 0) continue; put(c, boxAt(0.05, h, 0.05, xa + (xb - xa) * k / n, top + h / 2, za + (zb - za) * k / n)); }
+        for (let k = 0; k <= n; k++) { if (k === 0 && i > 0) continue; putBox(c, 0.05, h, 0.05, xa + (xb - xa) * k / n, top + h / 2, za + (zb - za) * k / n); }
       }
     } else if (p.kind === 'box') {
       // ground: 지붕 대신 땅 위 (꼭짓점 가운데 가장 낮은 땅에서 h, 0.3m 묻는다). louver: 앞면(louver 번째 변 바깥) 가로 살
@@ -553,16 +549,16 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
       for (let x = x0; x <= x1 + 1e-6; x += gx) for (let z = z0; z < z1; z += 0.5) { // z 방향 틀 (안쪽 토막만)
         const za = z, zb = Math.min(z1, z + 0.5), xc = Math.min(x, x1 - 0.04);
         if (!inside(xc + (x === x0 ? 0.05 : 0), (za + zb) / 2)) continue;
-        put(fc, boxAt(0.08, 0.06, zb - za, xc + (x === x0 ? 0.04 : 0), top + h + t + 0.03, (za + zb) / 2));
+        putBox(fc, 0.08, 0.06, zb - za, xc + (x === x0 ? 0.04 : 0), top + h + t + 0.03, (za + zb) / 2);
       }
       for (let z = z0; z <= z1 + 1e-6; z += gz) for (let x = x0; x < x1; x += 0.5) {
         const xa = x, xb = Math.min(x1, x + 0.5), zc = Math.min(Math.max(z, z0 + 0.04), z1 - 0.04);
         if (!inside((xa + xb) / 2, zc)) continue;
-        put(fc, boxAt(xb - xa, 0.06, 0.08, (xa + xb) / 2, top + h + t + 0.03, zc));
+        putBox(fc, xb - xa, 0.06, 0.08, (xa + xb) / 2, top + h + t + 0.03, zc);
       }
       for (let x = x0 + 0.3; x <= x1 - 0.2; x += gp) for (let z = z0 + 0.3; z <= z1 - 0.2; z += gp) {
         if (!inside(x, z)) continue;
-        put(fc, boxAt(0.14, h, 0.14, x, top + h / 2, z));
+        putBox(fc, 0.14, h, 0.14, x, top + h / 2, z);
       }
     } else if (p.kind === 'column') {
       const [x, z] = p.at, r = p.r ?? 0.35, ya = y0 - 0.2, yb = ctx.liftY ?? (b.base ?? y0) + (p.h ?? 3.6);
@@ -600,6 +596,7 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
       }
     }
   }
+  for (const c in runs) flush(c);
   for (const [c, list] of Object.entries(byColor)) {
     const m = new THREE.Mesh(mergeGeometries(list), new THREE.MeshStandardMaterial({ color: c, roughness: matte.has(c) ? 0.8 : 0.55, metalness: matte.has(c) ? 0 : 0.35 }));
     m.castShadow = m.receiveShadow = !!opts.shadows;

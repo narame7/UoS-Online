@@ -59,3 +59,35 @@ export function boxNIXform(w, h, d, mats) {
   for (const q of T.groups) g.addGroup(q.start, q.count, q.materialIndex);
   return g;
 }
+
+// 옮기기만 한 펼친 상자 여러 개를 한 배열에 이어 적는다: boxNIAt 로 하나씩 만들어 mergeGeometries 로 이은 것과 같은 값
+// (mergeGeometries 는 받은 차례로 값을 이어 붙일 뿐이다). 상자마다 지오메트리를 만들지 않는다. 크기가 0 이하이거나 수가 아니면
+// boxNIAt(THREE 로 만든 것) 값을 그대로 옮겨 적는다. geometry() 는 position·normal·uv 를 그 차례로 단 지오메트리
+export class BoxRunNI {
+  constructor() { this.P = new Float32Array(108 * 32); this.N = new Float32Array(108 * 32); this.T = new Float32Array(72 * 32); this.n = 0; this.m = 0; }
+  room(kp, kt) {
+    const grow = (A, used, k) => { if (used + k <= A.length) return A; const B = new Float32Array(Math.max(A.length * 2, used + k)); B.set(A.subarray(0, used)); return B; };
+    this.P = grow(this.P, this.n, kp); this.N = grow(this.N, this.n, kp); this.T = grow(this.T, this.m, kt);
+  }
+  add(w, h, d, x, y, z) {
+    if (!(w > 0 && h > 0 && d > 0 && Number.isFinite(w + h + d + x + y + z))) {
+      const g = boxNIAt(w, h, d, x, y, z), p = g.attributes.position.array, q = g.attributes.normal.array, t = g.attributes.uv.array;
+      this.room(p.length, t.length); this.P.set(p, this.n); this.N.set(q, this.n); this.T.set(t, this.m); this.n += p.length; this.m += t.length; return;
+    }
+    const U = unit(), S = U.p; this.room(S.length, U.uv.length);
+    const P = this.P, o = this.n, hw = w / 2, hh = h / 2, hd = d / 2;
+    const fx0 = Math.fround(-hw), fx1 = Math.fround(hw), fy0 = Math.fround(-hh), fy1 = Math.fround(hh), fz0 = Math.fround(-hd), fz1 = Math.fround(hd);
+    for (let i = 0; i < S.length; i += 3) {
+      const px = S[i] < 0 ? fx0 : fx1, py = S[i + 1] < 0 ? fy0 : fy1, pz = S[i + 2] < 0 ? fz0 : fz1;
+      P[o + i] = px + 0 * py + 0 * pz + x; P[o + i + 1] = 0 * px + py + 0 * pz + y; P[o + i + 2] = 0 * px + 0 * py + pz + z;
+    }
+    this.N.set(U.n, o); this.T.set(U.uv, this.m); this.n += S.length; this.m += U.uv.length;
+  }
+  geometry() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.P.slice(0, this.n), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.N.slice(0, this.n), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.T.slice(0, this.m), 2));
+    return g;
+  }
+}
