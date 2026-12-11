@@ -257,7 +257,7 @@ export function setCarLamps(meshes, win) {
 }
 
 export function buildCars(stalls, terrain, opts) {
-  const H = meshHeight(terrain);
+  const H = opts.heightAt || meshHeight(terrain); // heightAt: 차도 다리 판 위 칸은 판 높이 (world.js, decks.js)
   const group = new THREE.Group(), colliders = [];
   const fill = opts.low ? 0.5 : 0.72;
   const placed = Object.fromEntries(KINDS.map((k) => [k, []]));

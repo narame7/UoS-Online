@@ -2356,7 +2356,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
   K.group.name = '코트'; scene.add(K.group);
   const SD = ST ? buildStadium(ST, terrain, opts) : { group: new THREE.Group(), colliders: [], surfaces: [] };
   SD.group.name = '운동장'; scene.add(SD.group);
-  const V = buildCars([...paths.stalls, ...STREET_PARK, ...LOOSE_CARS], terrain, opts);
+  const V = buildCars([...paths.stalls, ...STREET_PARK, ...LOOSE_CARS], terrain, { ...opts, heightAt: ((M) => (x, z) => DK.at(x, z) ?? M(x, z))(meshHeight(terrain)) }); // 판 위 칸 (청량리역 동쪽 진입로)의 차가 판 밑 땅에 섰다
   V.group.name = '차'; scene.add(V.group);
   const BUS = buildDepotBuses(terrain, opts); // 버스 차고지의 버스 두 대 (buses.js)
   BUS.group.name = '버스'; scene.add(BUS.group);
