@@ -1018,6 +1018,13 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     const lenOf = (P) => { let L = lenMemo.get(P); if (L === undefined) { L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); lenMemo.set(P, L); } return L; };
     const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.6;
     let carByName = null, carAll = null;
+    // 길 끝마다 맞닿는 차도 후보(원래 목록 차례 그대로)를 한 번만 고른다: 같은 길 끝을 마름모 찾기가 수백 번 물으며 그때마다 모든 차도 끝을 쟀다 (같은 답)
+    const candMemo = new WeakMap();
+    const candOf = (r, list, side, end) => {
+      let m = candMemo.get(r);
+      if (!m || m.pts !== r.pts) candMemo.set(r, (m = { pts: r.pts }));
+      return m[side] ||= list.filter((q) => q !== r && (near(q.pts[0], end) || near(q.pts[q.pts.length - 1], end)));
+    };
     const along = (r, sAt, flip, depth = 0) => {
       const L = lenOf(r.pts);
       if (sAt >= 0 && sAt <= L) { const p = pointAt(r.pts, sAt); return p && { p, r, flip }; }
@@ -1028,7 +1035,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
         carByName = new Map(); carAll = [];
         for (const q of data.roads) { if (q.area || !car[q.t] || q.pts.length < 2) continue; carAll.push(q); if (!carByName.has(q.name)) carByName.set(q.name, []); carByName.get(q.name).push(q); }
       }
-      for (const q of r.name ? carByName.get(r.name) || [] : carAll) {
+      for (const q of candOf(r, r.name ? carByName.get(r.name) || [] : carAll, sAt < 0 ? 'a' : 'b', end)) {
         if (q === r) continue;
         if (!near(q.pts[0], end) && !near(q.pts[q.pts.length - 1], end)) continue;
         const Lq = lenOf(q.pts);
@@ -1123,7 +1130,24 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   }
 
   // 4) 차선: 교차로(다른 차도 위), 모서리, 주차장 안, 횡단보도는 비운다
-  const onZebra = (x, z) => zebra.some((c) => { const ex = x - c.x, ez = z - c.z, a = ex * c.dx + ez * c.dz, b = -ex * c.dz + ez * c.dx; return Math.abs(a) < c.half + 0.9 && Math.abs(b) < c.w / 2 + 0.6; });
+  const zebraHit = (c, x, z) => { const ex = x - c.x, ez = z - c.z, a = ex * c.dx + ez * c.dz, b = -ex * c.dz + ez * c.dx; return Math.abs(a) < c.half + 0.9 && Math.abs(b) < c.w / 2 + 0.6; };
+  // 횡단보도마다 닿는 점은 가운데에서 hypot(가로 한계, 세로 한계) / 방향 길이 안이다: 그 상자를 8m 칸 색인에 넣고 점이 든 칸의 것만 본다
+  // (같은 식, "있나" 묻기라 차례는 상관없다. 방향 길이가 0 인 것은 늘 본다. 차선 토막마다 모든 횡단보도를 돌았다)
+  let zIdx = null, zAll = null, zN = -1;
+  const onZebra = (x, z) => {
+    if (zN !== zebra.length) {
+      zN = zebra.length; zIdx = new Map(); zAll = [];
+      for (const c of zebra) {
+        const rad = Math.hypot(c.half + 0.9, c.w / 2 + 0.6) / Math.hypot(c.dx, c.dz) + 1e-6;
+        if (!Number.isFinite(rad)) { zAll.push(c); continue; }
+        for (let i = Math.floor((c.x - rad) / 8); i <= Math.floor((c.x + rad) / 8); i++) for (let j = Math.floor((c.z - rad) / 8); j <= Math.floor((c.z + rad) / 8); j++) {
+          const k = i * 100003 + j; let L = zIdx.get(k); if (!L) zIdx.set(k, (L = [])); L.push(c);
+        }
+      }
+    }
+    const L = zIdx.get(Math.floor(x / 8) * 100003 + Math.floor(z / 8));
+    return (!!L && L.some((c) => zebraHit(c, x, z))) || zAll.some((c) => zebraHit(c, x, z));
+  };
   const dashed = (len, gap) => (a, b) => ((a.s + b.s) / 2) % (len + gap) < len;
   // 정차금지 노란 테두리(ROAD_MARKS ybox) 안은 차선을 긋지 않는다 (항공사진: 테두리 안엔 가운데선·차선 없이 갈림 길잡이 점선만)
   const YBOX = ROAD_MARKS.filter((m) => m.ybox).map((m) => m.ybox), YB = YBOX.map(polyBox), inYBox = (x, z) => YBOX.some((P, k) => inBox(YB[k], x, z) && pointInPoly(x, z, P));
