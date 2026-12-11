@@ -65,6 +65,15 @@ const WHAT_LABEL = { home: '집', dorm: '기숙사', class: '수업', ta: '조�
 
 // ------------------------------------------------ 사람 만들기
 // catalog: timetable.js Catalog, o.scale: 인원 배율 (1 = 학부생 900명쯤, 실제의 약 1/12)
+// [항목, 키] 목록에서 키가 작은 항목부터 하나씩 꺼내는 함수 (다 꺼내면 undefined). 키가 같으면 목록 앞쪽 먼저: 안정 정렬과 같은 차례
+function minHeapOf(L) {
+  const H = L.map((_, i) => i), less = (i, j) => L[i][1] < L[j][1] || (L[i][1] === L[j][1] && i < j);
+  const down = (k, n) => { for (;;) { let m = k; const a = 2 * k + 1, b = a + 1; if (a < n && less(H[a], H[m])) m = a; if (b < n && less(H[b], H[m])) m = b; if (m === k) return; [H[k], H[m]] = [H[m], H[k]]; k = m; } };
+  for (let k = (H.length >> 1) - 1; k >= 0; k--) down(k, H.length);
+  let n = H.length;
+  return () => { if (!n) return undefined; const top = H[0]; H[0] = H[--n]; down(0, n); return L[top][0]; };
+}
+
 export class Population {
   constructor(catalog, o = {}) {
     this.catalog = catalog;
@@ -196,9 +205,13 @@ export class Population {
       let gen = O.general.filter((s) => p.kind === 'exch' || !forForeign(s)).map((s) => [s, r()]);
       if (p.kind === 'exch') gen = gen.map(([s, k]) => [s, forForeign(s) ? k - 0.6 : k]);
       if (p.kind === 'ug' && p.year === 1) gen = gen.map(([s, k]) => [s, s.kind === '교필' ? k - 1 : k]);
-      gen = gen.sort((a, b) => a[1] - b[1]).map(([s]) => s);
-      for (const s of gen) { if (cr(list) >= target) break; if (fits(list, s)) list.push(s); }
-      for (const s of O.other) { if (cr(list) >= target - 1) break; if (r() < 0.3 && fits(list, s)) list.push(s); }
+      // 학점 합은 넣을 때마다 이어 더한다 (cr(list) 를 과목마다 처음부터 다시 더했다. 같은 차례로 더하니 값이 같다)
+      let sum = cr(list);
+      // 섞은 교양 목록은 앞 몇 과목만 쓰니 다 정렬하지 않고 작은 키부터 하나씩 꺼낸다 (이진 힙. 키가 같으면 앞 과목 먼저라
+      // 안정 정렬 sort 와 같은 차례다). 학생마다 교양 수백 과목을 통째로 정렬했다
+      const genNext = minHeapOf(gen);
+      for (let s; (s = genNext()) !== undefined;) { if (sum >= target) break; if (fits(list, s)) { list.push(s); sum += s.cr; } }
+      for (const s of O.other) { if (sum >= target - 1) break; if (r() < 0.3 && fits(list, s)) { list.push(s); sum += s.cr; } }
     }
     // 수강생이 있는 분반만 열린다고 보고, 학과 교수(3개까지)와 강사에게 나눈다
     const taken = new Map();
