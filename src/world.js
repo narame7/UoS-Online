@@ -373,7 +373,9 @@ function paintGround(data, rect, size) {
   // 다른 차도와 만나는 끝만 둥글게 칠해 꺾인 이음매에 틈이 없게
   const cars = roads.filter((r) => isCar(r.t));
   const segD = (p, a, b) => { const ex = b[0] - a[0], ez = b[1] - a[1], L = ex * ex + ez * ez || 1e-9, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ez) / L)); return Math.hypot(p[0] - a[0] - ex * t, p[1] - a[1] - ez * t); };
-  const joined = (p, self) => cars.some((o) => o !== self && o.pts.some((q, i) => i > 0 && segD(p, o.pts[i - 1], q) < 1));
+  // 길마다 1m 넓힌 bbox 를 미리 (그 밖 점은 토막 거리 1m 안일 수 없다, 결과 같음). 예전엔 길 끝마다 차도 천여 개 토막을 다 재어 불러오기 0.3초
+  const carBox = new Map(cars.map((o) => { const xs = o.pts.map((q) => q[0]), zs = o.pts.map((q) => q[1]); return [o, [Math.min(...xs) - 1, Math.max(...xs) + 1, Math.min(...zs) - 1, Math.max(...zs) + 1]]; }));
+  const joined = (p, self) => cars.some((o) => { if (o === self) return false; const B = carBox.get(o); return p[0] >= B[0] && p[0] <= B[1] && p[1] >= B[2] && p[1] <= B[3] && o.pts.some((q, i) => i > 0 && segD(p, o.pts[i - 1], q) < 1); });
   g.lineCap = gm.lineCap = 'butt';
   // 흙 공터(area:dirt) 안을 지나는 통로·service 길은 칠하지 않는다 (paths.js 의 3D 띠와 같이): 1m 마다 끊어 공터 밖 토막만
   const dirt = data.areas.filter((a) => a.t === 'area:dirt');
