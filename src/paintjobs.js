@@ -9,7 +9,7 @@ if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && !
   } catch (e) { P.W = null; }
 }
 
-// kind: 'ivy' | 'rec' (paintworker.js), job: 일꾼에게 보낼 붓질, canvases: 그림을 받을 화면 쪽 캔버스(일꾼이 같은 크기로 그린다),
+// kind: 'ivy' | 'facade' (paintworker.js), job: 일꾼에게 보낼 그림 일, canvases: 그림을 받을 화면 쪽 캔버스(일꾼이 같은 크기로 그린다),
 // texs: 다 받으면 다시 올릴 텍스처, here: 화면 쪽에서 바로 그리기
 export function paintJob(kind, job, canvases, texs, here) {
   if (!P.W) { here(); return; }
@@ -20,7 +20,7 @@ export function paintJob(kind, job, canvases, texs, here) {
       put: (bms) => { bms.forEach((b, i) => { canvases[i].getContext('2d').drawImage(b, 0, 0); b.close(); }); fin(); },
       fail: (why) => { console.warn('그림 일꾼 실패, 화면 쪽에서 그린다:', why); here(); fin(); },
     });
-    P.W.postMessage({ id, kind, job, sizes: canvases.map((c) => [c.width, c.height]) });
+    try { P.W.postMessage({ id, kind, job, sizes: canvases.map((c) => [c.width, c.height]) }); } catch (err) { P.jobs.get(id).fail(err); P.jobs.delete(id); } // 못 옮기는 값(함수 등)이 든 일
   }));
 }
 // 맡긴 그림을 다 받으면 풀린다 (world.js 가 첫 화면 전에 기다린다)
