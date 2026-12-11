@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { HAWK, HAWK_ASPECT } from './hawk.js';
+import { paintIvy } from './ivypaint.js';
 
 function pip(x, z, pts) {
   let inside = false;
@@ -243,17 +244,18 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
   const ppm = Math.min(36, 1400 / Math.max(wm, hm));
   const W = Math.max(8, Math.round(wm * ppm)), H = Math.max(8, Math.round(hm * ppm));
   const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
-  const leaf = mk(), stem = mk(), gl = leaf.getContext('2d'), gs = stem.getContext('2d');
+  const leaf = mk(), stem = mk();
   let t = (seed % 233280) + 1;
   const r = () => (t = (t * 9301 + 49297) % 233280) / 233280;
   const X = (x) => x * ppm, Y = (y) => H - y * ppm;
-  gs.strokeStyle = '#6b5a48'; gs.lineCap = 'round';
+  // 붓질은 적기만 하고 (S 줄기, L 잎) 그리기는 담쟁이 일꾼이 한다 (ivyPaintJob). 적는 순서·값은 예전에 바로 그리던 것과 같다
+  const S = [], L = [];
   const leaves = [];
   const grow = (x, y, top, dx, w, depth) => {
     while (y < top) {
       const nx = x + dx * 0.12 + (r() - 0.5) * 0.16, ny = y + 0.09 + r() * 0.07;
       if (nx < 0 || nx > wm) return;
-      if (!hole(nx, ny)) { gs.lineWidth = Math.max(1, w * ppm); gs.beginPath(); gs.moveTo(X(x), Y(y)); gs.lineTo(X(nx), Y(ny)); gs.stroke(); }
+      if (!hole(nx, ny)) S.push(Math.max(1, w * ppm), X(x), Y(y), X(nx), Y(ny));
       x = nx; y = ny;
       const dens = 1 - 0.55 * Math.pow(y / top, 2);
       for (let q = 0; q < 10; q++) if (r() < dens) leaves.push([x + (r() - 0.5) * 0.9, y + (r() - 0.35) * 0.6]);
@@ -270,13 +272,34 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
   for (const [x, y] of leaves) {
     if (x < 0 || x > wm || y < 0 || y > hm || hole(x, y)) continue;
     const g = (165 + r() * 90) | 0, a = 0.4 + r() * 0.6, sz = (0.09 + r() * 0.09) * ppm, ang = r() * Math.PI;
-    gl.fillStyle = `rgba(${(g * 0.45) | 0},${(g * 0.45) | 0},${(g * 0.45) | 0},${a.toFixed(2)})`; // 잎 그림자
-    gl.beginPath(); gl.ellipse(X(x) + sz * 0.3, Y(y) + sz * 0.35, sz, sz * 0.78, ang, 0, Math.PI * 2); gl.fill();
-    gl.fillStyle = `rgba(${g},${g},${g},${a.toFixed(2)})`;
-    gl.beginPath(); gl.ellipse(X(x), Y(y), sz, sz * 0.78, ang, 0, Math.PI * 2); gl.fill();
+    L.push(X(x), Y(y), sz, ang, g, a);
   }
-  return { leaf, stem };
+  return { leaf, stem, job: { W, H, S: Float64Array.from(S), L: Float64Array.from(L) } };
 }
+
+// 담쟁이 그림 일꾼 (ivyworker.js): 이 모듈을 부를 때 미리 띄운다. 일꾼이나 OffscreenCanvas 를 못 쓰면 여기서 바로 그린다
+const IVY = { W: null, jobs: new Map(), id: 0, all: [] };
+if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && !globalThis.__noIvyWorker) {
+  try {
+    IVY.W = new Worker(new URL('./ivyworker.js', import.meta.url), { type: 'module' });
+    IVY.W.onmessage = (e) => { const J = IVY.jobs.get(e.data.id); if (!J) return; IVY.jobs.delete(e.data.id); if (e.data.error) J.here(e.data.error); else J.put(e.data.leaf, e.data.stem); };
+    IVY.W.onerror = (e) => { e.preventDefault?.(); IVY.W = null; for (const J of [...IVY.jobs.values()]) J.here('worker error'); IVY.jobs.clear(); };
+  } catch (e) { IVY.W = null; }
+}
+function ivyPaintJob(leaf, stem, job, texs) {
+  const paintHere = () => paintIvy(stem.getContext('2d'), leaf.getContext('2d'), job.S, job.L);
+  if (!IVY.W) { paintHere(); return; }
+  IVY.all.push(new Promise((resolve) => {
+    const id = ++IVY.id;
+    IVY.jobs.set(id, {
+      put: (a, b) => { leaf.getContext('2d').drawImage(a, 0, 0); stem.getContext('2d').drawImage(b, 0, 0); a.close(); b.close(); for (const t of texs) t.needsUpdate = true; resolve(); },
+      here: (why) => { console.warn('담쟁이 일꾼 실패, 화면 쪽에서 그린다:', why); paintHere(); for (const t of texs) t.needsUpdate = true; resolve(); },
+    });
+    IVY.W.postMessage({ id, ...job });
+  }));
+}
+// 담쟁이 그림을 다 받으면 풀린다 (world.js 가 첫 화면 전에 기다린다)
+export function ivyReady() { const L = IVY.all; IVY.all = []; return Promise.all(L); }
 
 // 태양광 그늘 루버 (b.louvers { faces, from, d, pitch, frame }): 면 앞 쇠 틀에 층마다 기울여 단 태양광판 두 줄 (100주년기념관 나동 남쪽 면,
 // 캠퍼스맵 37번 사진 3). 층마다 바닥 높이에 d m 내민 선반, 바깥 끝에 pitch m 마다 세로 기둥(1층 위 ~ 지붕 밑), 판은 아래 끝이 벽 쪽
@@ -647,9 +670,10 @@ export function buildIvy(b, pts, base, opts, holeOf, top) {
     const y0 = base + (v.y0 ?? Math.min(b.y0, base) - base - 0.3), y1 = v.y1 === 'top' ? top - 0.15 : base + v.y1; // 'top': 처마(벽 위 끝)까지
     // holes: false = 창이 없는 면(외관 그림과 달리 사진에서 민벽). 'art' = 외관 그림 창 대신 이 면에 따로 그린 창(b.windows) 자리만 비운다 (민벽 + 사진 창)
     const hole = v.holes === 'art' ? artHoles(b, pts, W, base, s0, y0) : holeOf && v.holes !== false ? holeOf(W, s0, y0) : () => false;
-    const { leaf, stem } = ivyCanvases(s1 - s0, y1 - y0, (Math.abs(b.id) * 31 + k * 977) >>> 0, hole, v.top === 'flat');
+    const { leaf, stem, job } = ivyCanvases(s1 - s0, y1 - y0, (Math.abs(b.id) * 31 + k * 977) >>> 0, hole, v.top === 'flat');
+    const texs = [];
     for (const [cv, off, isLeaf] of [[stem, 0.05 + (v.out ?? 0), false], [leaf, 0.08 + (v.out ?? 0), true]]) { // out: 앞으로 내민 기둥(frame3d) 앞에
-      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; texs.push(tex);
       const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: false, alphaTest: 0.5, roughness: 0.92, side: THREE.DoubleSide });
       if (isLeaf) { IVY_MATS.push(mat); lookIvy(mat); }
       const P = (s, y) => [W.L[0] + t[0] * s + W.n[0] * off, y, W.L[1] + t[1] * s + W.n[1] * off];
@@ -661,6 +685,7 @@ export function buildIvy(b, pts, base, opts, holeOf, top) {
       const m = new THREE.Mesh(g, mat); m.receiveShadow = !!opts.shadows; m.userData.ivy = true;
       group.add(m);
     }
+    ivyPaintJob(leaf, stem, job, texs);
   });
   return group;
 }

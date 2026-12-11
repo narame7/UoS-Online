@@ -19,7 +19,7 @@ export function openRevisit(opts = {}) {
     for (const [k, v] of Object.entries(opts)) if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') plain[k] = v;
     const own = (u) => u.startsWith(location.origin + '/');
     const urls = new Set(performance.getEntriesByType('resource').map((e) => e.name).filter((u) => own(u) && /\.js$/.test(u.split('?')[0])));
-    for (const f of ['./pathworker.js', './revisitworker.js', '../data/campus.json']) urls.add(new URL(f, import.meta.url).href); // 일꾼 모듈은 페이지 목록에 늘 잡히지 않는다
+    for (const f of ['./pathworker.js', './revisitworker.js', './ivyworker.js', '../data/campus.json']) urls.add(new URL(f, import.meta.url).href); // 일꾼 모듈은 페이지 목록에 늘 잡히지 않는다
     urls.add(location.href.split('#')[0]); // index.html (가져오기 지도, 첫 스크립트)
     const list = [...urls].sort(), t0 = performance.now();
     const head = JSON.stringify([SCHEMA, location.search, navigator.userAgent, plain, list.map((u) => u.replace(location.origin, ''))]);
