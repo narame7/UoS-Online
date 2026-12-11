@@ -94,10 +94,17 @@ export class Raster {
     }
   }
   disc(x, z, r) {
-    const R = r / this.res, cx = (x - this.x0) / this.res, cz = (z - this.z0) / this.res;
-    for (let j = Math.floor(cz - R); j <= cz + R; j++) for (let i = Math.floor(cx - R); i <= cx + R; i++) {
-      if (i < 0 || j < 0 || i >= this.w || j >= this.d) continue;
-      if ((i + 0.5 - cx) ** 2 + (j + 0.5 - cz) ** 2 <= R * R) this.a[j * this.w + i] = 1;
+    const R = r / this.res, cx = (x - this.x0) / this.res, cz = (z - this.z0) / this.res, RR = R * R;
+    // 줄마다 원 안 칸은 이어진 한 구간이다 ((i + 0.5 - cx)² 이 가운데서 멀수록 커지기만 해서): 어림한 구간(앞뒤 한 칸 여유)을 같은 판정으로 깎아 구간째 칠한다.
+    // 칸마다 묻던 것과 답이 같다 (차도 둘레 넓은 원을 1m 마다 찍어 칸 수가 많았다)
+    const ilo = Math.max(0, Math.floor(cx - R)), ihi = Math.min(this.w - 1, Math.floor(cx + R));
+    const jlo = Math.max(0, Math.floor(cz - R)), jhi = Math.min(this.d - 1, Math.floor(cz + R));
+    for (let j = jlo; j <= jhi; j++) {
+      const dz2 = (j + 0.5 - cz) ** 2, h = Math.sqrt(Math.max(0, RR - dz2));
+      let a = Math.max(ilo, Math.ceil(cx - 0.5 - h) - 1), b = Math.min(ihi, Math.floor(cx - 0.5 + h) + 1);
+      while (a <= b && !((a + 0.5 - cx) ** 2 + dz2 <= RR)) a++;
+      while (b >= a && !((b + 0.5 - cx) ** 2 + dz2 <= RR)) b--;
+      for (let k = j * this.w + a, e = j * this.w + b; k <= e; k++) this.a[k] = 1; // 짧은 구간이라 fill 부르기보다 빠르다
     }
   }
   // pad: 가장자리에서 이만큼 바깥 칸까지 (얇은 띠가 다각형 경계에 걸칠 때, 예: 교차로 모서리 호 둘레의 경계석)

@@ -107,9 +107,14 @@ class RoadMask {
   }
   disc(x, z, r, arr = this.a) {
     const ci = Math.round(x - this.x0), cj = Math.round(z - this.z0), R = Math.ceil(r);
-    for (let j = cj - R; j <= cj + R; j++) for (let i = ci - R; i <= ci + R; i++) {
-      if (i < 0 || j < 0 || i >= this.w || j >= this.d) continue;
-      if ((i - (x - this.x0)) ** 2 + (j - (z - this.z0)) ** 2 <= r * r + 0.5) arr[j * this.w + i] = 1;
+    // 줄마다 원 안 칸은 이어진 한 구간이다: 어림한 구간(앞뒤 한 칸 여유)을 같은 판정으로 깎아 구간째 칠한다 (칸마다 묻던 것과 답이 같다)
+    const X = x - this.x0, rr = r * r + 0.5, ilo = Math.max(0, ci - R), ihi = Math.min(this.w - 1, ci + R);
+    for (let j = Math.max(0, cj - R); j <= Math.min(this.d - 1, cj + R); j++) {
+      const dz2 = (j - (z - this.z0)) ** 2, h = Math.sqrt(Math.max(0, rr - dz2));
+      let a = Math.max(ilo, Math.ceil(X - h) - 1), b = Math.min(ihi, Math.floor(X + h) + 1);
+      while (a <= b && !((a - X) ** 2 + dz2 <= rr)) a++;
+      while (b >= a && !((b - X) ** 2 + dz2 <= rr)) b--;
+      for (let k = j * this.w + a, e = j * this.w + b; k <= e; k++) arr[k] = 1; // 짧은 구간이라 fill 부르기보다 빠르다
     }
   }
   // 줄마다 경계와 만나는 x 를 한 번 구해 두고 칸을 훑는다 (pointInPoly 와 같은 셈·같은 판정: 점 오른쪽에 만나는 점이 홀수 개면 안)
