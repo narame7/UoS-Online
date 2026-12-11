@@ -389,7 +389,7 @@ function straighten(P, closed, deg = 12, tol = 0.8) {
   return Q;
 }
 
-export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU, isBlocked, entrances = [], keepOut = [], holes = [], deckAt = null }) {
+export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU, isBlocked, entrances = [], keepOut = [], holes = [], deckAt = null, revisit = null }) {
   const { H, H0 } = pathHeights(terrain, deckAt); // 차도 다리 판 위는 판 높이 (decks.js), 판을 두른 네모 밖은 땅 높이
   // 길 깔기 일꾼: 세모 쌓기(지형에 붙여 자르기, 높이·법선 재기)가 이 함수 시간의 절반 넘게 걸려, 여기서는 부름만 적고(DrapeRec) 일꾼이 쌓는다.
   // 그동안 화면 쪽은 나머지 세상을 짓는다. 일꾼을 못 쓰면(오래된 브라우저) 예전처럼 여기서 바로 쌓는다
@@ -1325,7 +1325,9 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
 
   // 6) 틈 메우기: 포장 면 사이에 남은 폭 1.6m 이하 잔디 띠 (차도와 인도, 인도와 건물 둘레 포장 사이 …)는 옆 포장으로 메운다.
   //    실제로는 경계석에 보도가 바로 붙고 건물 둘레 포장이 보도까지 이어진다 (사용자 2026-12: 곳곳에 잔디가 삐져나옴)
-  const gapFill = fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands: data.islands || [], fillets: filR, entrances, keepOut, inCampus });
+  //    다시 찾을 때는 브라우저에 담아 둔 결과를 쓴다 (revisit.js: 코드·자료가 같으면 값도 같다)
+  const gapArgs = { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands: data.islands || [], fillets: filR, entrances, keepOut, inCampus };
+  const gapFill = revisit ? revisit.memo('fillGaps', () => fillGaps(data, gapArgs), packGaps, unpackGaps) : fillGaps(data, gapArgs);
   {
     const look = { [K.car]: [C.asphalt, ASPH], [K.white]: [C.white, SLAB], [K.brick]: [C.brick, BRICK], [K.slab]: [C.slab, SLAB], [K.apron]: [apronC, SLAB], [K.lot]: [C.lot, ASPH], [K.walk]: [C.walk, SLAB], [K.island]: [C.island, SLAB] };
     for (const [x0, z0, x1, z1, k] of gapFill.rects) base.drape([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], LIFT.fill, ...look[k]);
@@ -1395,6 +1397,19 @@ function startWorker() {
 // 양쪽이 모두 포장에 막히고 그 사이가 1.6m 이하이면 메운다. 메우는 색은 차도가 아닌 쪽 (건물 둘레 > 광장 > 인도 > 주차장).
 // 차도 둘 사이는 0.75m 이하만 아스팔트로 (더 넓으면 일부러 둔 중앙 녹지). 꽃밭, 물, 잔디 단(keepOut) 은 건드리지 않는다.
 // 포장 쪽으로 한 칸 더 깔아 칸 가장자리에 남는 잔디도 덮는다 (포장 밑이라 보이지 않는다).
+// 틈 메우기 결과를 숫자 배열로 담고 (rects: 5개씩, cells: 2개씩, tris: 꼭짓점 셋 + 종류 7개씩) 그대로 되살린다
+function packGaps({ rects, cells, tris }) {
+  const r = new Float64Array(rects.length * 5), t = new Float64Array(tris.length / 2 * 7);
+  rects.forEach((q, i) => r.set(q, i * 5));
+  for (let i = 0, o = 0; i < tris.length; i += 2, o += 7) { const [a, b, c] = tris[i]; t.set([a[0], a[1], b[0], b[1], c[0], c[1], tris[i + 1]], o); }
+  return { r, c: Float64Array.from(cells), t };
+}
+function unpackGaps({ r, c, t }) {
+  const rects = [], tris = [];
+  for (let o = 0; o < r.length; o += 5) rects.push([r[o], r[o + 1], r[o + 2], r[o + 3], r[o + 4]]);
+  for (let o = 0; o < t.length; o += 7) tris.push([[t[o], t[o + 1]], [t[o + 2], t[o + 3]], [t[o + 4], t[o + 5]]], t[o + 6]);
+  return { rects, cells: Array.from(c), tris };
+}
 function fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands, fillets, entrances, keepOut, inCampus }) {
   const R = 0.25, MAXW = 1.6, KEEP = 15, FIELD = 9; // FIELD: 운동장, 코트 (옆 틈은 메우되 그 색으로는 칠하지 않는다)
   let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;

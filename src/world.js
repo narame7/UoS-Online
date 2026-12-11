@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { FACADES, ROWS, FLOOR_V, paintFacade, townRoof } from './facades.js';
 import { buildLandscape, roadW, LANDMARKS } from './landscape.js';
 import { buildPaths, paverPattern, meshHeight } from './paths.js';
+import { openRevisit } from './revisit.js';
 import { planGates, buildGates } from './gates.js';
 import { grassTint } from './season.js';
 import { planEntrances, entranceWalks, buildEntrances, surfaceHeight, LOOKS } from './entrances.js';
@@ -2145,6 +2146,7 @@ export function coreRect(data, terrain) {
 
 // ------------------------------------------------------------ 전체 조립
 export async function buildWorld(data, opts, progress) {
+  const RV = openRevisit(opts); // 다시 찾을 때 빠르게: 담아 둔 무거운 셈 결과 (revisit.js)
   const terrain = new Terrain(data.terrain);
   const scene = new THREE.Group();
   fixRoads(data);
@@ -2362,7 +2364,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
   DK.group.name = '차도 다리'; scene.add(DK.group);
   progress(0.66); await tick(); // 길 짓기(buildPaths)가 이 단계의 절반 넘게 걸린다
   for (const c of DK.walls) { B.colliders.push(c); grid.add(c, c); }
-  const paths = buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU: SEASON_U.uSnow, isBlocked, entrances: EP.list, keepOut: lawnKeep, holes: [...GAR.holes, ...LVP.pathHoles, ...WLP.holes, ...RSP.holes], deckAt: DK.at });
+  const paths = buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU: SEASON_U.uSnow, isBlocked, entrances: EP.list, keepOut: lawnKeep, holes: [...GAR.holes, ...LVP.pathHoles, ...WLP.holes, ...RSP.holes], deckAt: DK.at, revisit: RV });
   paths.group.name = '길'; scene.add(paths.group);
   progress(0.84); await tick();
   const TAC = buildTactile(paths.zebra || [], terrain, { walkOn: paths.walkOn, carOn: paths.carOn, snowU: SEASON_U.uSnow }, opts); // 횡단보도 진입부 점자블록
