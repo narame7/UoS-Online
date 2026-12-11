@@ -88,6 +88,10 @@ export function planBridges(data, terrain, waters) {
   }
 }
 
+// 토막 a-b 가 네모 B [x0, x1, z0, z1] 에 걸치는가 (토막 bbox 로만: 넉넉히 참)
+function segBoxHit(a, b, B) {
+  return Math.max(a[0], b[0]) >= B[0] && Math.min(a[0], b[0]) <= B[1] && Math.max(a[1], b[1]) >= B[2] && Math.min(a[1], b[1]) <= B[3];
+}
 function distPoly(x, z, pts) {
   let d = Infinity;
   for (let i = 0; i < pts.length; i++) {
@@ -261,8 +265,14 @@ export function buildBridges(data, terrain, waters, opts) {
     return false;
   });
   const pond = waters.filter((w) => w.name === '하늘못');
+  // 못 bbox 를 8m 넓힌 네모: 그 밖 점은 못까지 8m 넘어 (d0 - hw < 4.5 를 못 채움, hw 는 많아야 2.5) 울타리 자리가 될 수 없다.
+  // 예전엔 지도 모든 보행로의 1m 마다 못 둘레까지 거리를 네 번씩 재어 불러오기 0.15초 남짓 (결과 같음)
+  const PB = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const w of pond) for (const [x, z] of w.pts) { PB[0] = Math.min(PB[0], x - 8); PB[1] = Math.max(PB[1], x + 8); PB[2] = Math.min(PB[2], z - 8); PB[3] = Math.max(PB[3], z + 8); }
+  const nearPond = (x, z) => x >= PB[0] && x <= PB[1] && z >= PB[2] && z <= PB[3];
   for (const r of walksAll) {
     if (r.br || r.t === 'steps' || !pond.length) continue;
+    if (!r.pts.some(([x, z]) => nearPond(x, z)) && !r.pts.some((q, i) => i > 0 && segBoxHit(r.pts[i - 1], q, PB))) continue;
     const hw = r.t === 'pedestrian' ? 2.5 : 1.3;
     const P = resample(r.pts, 1);
     let run = [];
@@ -285,6 +295,7 @@ export function buildBridges(data, terrain, waters, opts) {
       run = [];
     };
     for (let i = 0; i < P.length; i++) {
+      if (!nearPond(P[i].x, P[i].z)) { flush(); continue; }
       const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)];
       const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l;
       // 물 쪽: 두 옆 가운데 물에 가까운 쪽
