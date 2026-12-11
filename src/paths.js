@@ -110,21 +110,29 @@ export class Raster {
     // 칸 가운데가 안에 있으면 칠한다 (점을 찍어 원으로 칠하면 경계가 격자에 딱 맞는 다각형은 한 칸도 안 칠해졌다)
     const i0 = Math.max(0, Math.floor((minx - this.x0) / this.res)), i1 = Math.min(this.w - 1, Math.floor((maxx - this.x0) / this.res));
     const j0 = Math.max(0, Math.floor((minz - this.z0) / this.res)), j1 = Math.min(this.d - 1, Math.floor((maxz - this.z0) / this.res));
-    if (!pad) { // 줄마다 변과 만나는 x 를 구해 그 오른쪽 개수가 홀수인 칸만 칠한다 (pointInPoly 와 같은 식이라 답이 같다).
-      // 칸마다 다각형 전체를 돌던 때는 넓고 꼭짓점 많은 광장 면이 불러오기를 5초 남짓 잡아먹었다
-      const n = pts.length, X = [];
-      for (let j = j0; j <= j1; j++) {
-        const z = this.z0 + (j + 0.5) * this.res; X.length = 0;
-        for (let a = 0, b = n - 1; a < n; b = a++) { const [xi, zi] = pts[a], [xj, zj] = pts[b]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
-        if (!X.length) continue;
-        X.sort((p, q) => p - q);
-        for (let i = i0, p = 0; i <= i1; i++) { const x = this.x0 + (i + 0.5) * this.res; while (p < X.length && X[p] <= x) p++; if ((X.length - p) & 1) this.a[j * this.w + i] = 1; }
-      }
-      return;
+    // 줄마다 변과 만나는 x 를 구해 그 오른쪽 개수가 홀수인 칸만 칠한다 (pointInPoly 와 같은 식이라 답이 같다).
+    // 칸마다 다각형 전체를 돌던 때는 넓고 꼭짓점 많은 광장 면이 불러오기를 5초 남짓 잡아먹었다
+    const n = pts.length, X = [];
+    for (let j = j0; j <= j1; j++) {
+      const z = this.z0 + (j + 0.5) * this.res; X.length = 0;
+      for (let a = 0, b = n - 1; a < n; b = a++) { const [xi, zi] = pts[a], [xj, zj] = pts[b]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
+      if (!X.length) continue;
+      X.sort((p, q) => p - q);
+      for (let i = i0, p = 0; i <= i1; i++) { const x = this.x0 + (i + 0.5) * this.res; while (p < X.length && X[p] <= x) p++; if ((X.length - p) & 1) this.a[j * this.w + i] = 1; }
     }
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const x = this.x0 + (i + 0.5) * this.res, z = this.z0 + (j + 0.5) * this.res;
-      if (pointInPoly(x, z, pts) || (pad > 0 && polyEdgeDist(x, z, pts) < pad)) this.a[j * this.w + i] = 1;
+    if (!(pad > 0)) return;
+    // 둘레에서 pad 안: 변마다 그 변 상자(+pad) 안 칸만 polyEdgeDist 와 같은 식으로 잰다 (가장 가까운 변 거리 < pad 는 어느 한 변 거리 < pad 와 같다).
+    // 예전엔 상자 안 칸마다 모든 변을 두 번(안팎, 거리) 돌았다. 이미 칠한 칸은 건너뛴다 (결과 같음)
+    for (let e = 0; e < n; e++) {
+      const [ax, az] = pts[e], [bx, bz] = pts[(e + 1) % n], ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9;
+      const ia = Math.max(i0, Math.floor((Math.min(ax, bx) - pad - this.x0) / this.res)), ib = Math.min(i1, Math.floor((Math.max(ax, bx) + pad - this.x0) / this.res));
+      const ja = Math.max(j0, Math.floor((Math.min(az, bz) - pad - this.z0) / this.res)), jb = Math.min(j1, Math.floor((Math.max(az, bz) + pad - this.z0) / this.res));
+      for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
+        const k = j * this.w + i; if (this.a[k] === 1) continue;
+        const x = this.x0 + (i + 0.5) * this.res, z = this.z0 + (j + 0.5) * this.res;
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / LL));
+        if (Math.hypot(x - ax - ex * t, z - az - ez * t) < pad) this.a[k] = 1;
+      }
     }
   }
   on(x, z) {
