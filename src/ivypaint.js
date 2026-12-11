@@ -1,4 +1,4 @@
-// 담쟁이 붓질 (wallart.js ivyCanvases 가 적은 줄기·잎): 화면 쪽 캔버스와 담쟁이 일꾼(ivyworker.js)의 OffscreenCanvas 가 같은 함수로 그린다.
+// 담쟁이 붓질 (wallart.js ivyCanvases 가 적은 줄기·잎): 화면 쪽 캔버스와 그림 일꾼(paintworker.js)의 OffscreenCanvas 가 같은 함수로 그린다.
 // S: 줄기 5개씩 (굵기, 시작 x y, 끝 x y), L: 잎 6개씩 (x, y, 크기, 기울기, 밝기 g, 불투명도 a)
 export function paintIvy(gs, gl, S, L) {
   gs.strokeStyle = '#6b5a48'; gs.lineCap = 'round';

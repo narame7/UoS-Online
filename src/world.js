@@ -5,6 +5,7 @@ import { FACADES, ROWS, FLOOR_V, paintFacade, townRoof } from './facades.js';
 import { buildLandscape, roadW, LANDMARKS } from './landscape.js';
 import { buildPaths, paverPattern, meshHeight } from './paths.js';
 import { openRevisit } from './revisit.js';
+import { paintReady } from './paintjobs.js';
 import { planGates, buildGates } from './gates.js';
 import { grassTint } from './season.js';
 import { planEntrances, entranceWalks, buildEntrances, surfaceHeight, LOOKS } from './entrances.js';
@@ -46,7 +47,7 @@ import { buildFences } from './fences.js';
 import { buildMapBoards, MAP_BOARD_KEEP } from './mapboards.js';
 import { planBusStops, buildBusStops } from './busstops.js';
 import { planPoles, buildPoles } from './poles.js';
-import { faceMatch, buildWallArt, buildIvy, buildEave, buildGableTrim, buildRoofProps, buildFrame3d, buildLouvers, buildCrown, setIvySeason, setWallArtNight, shadeLift, ivyReady } from './wallart.js';
+import { faceMatch, buildWallArt, buildIvy, buildEave, buildGableTrim, buildRoofProps, buildFrame3d, buildLouvers, buildCrown, setIvySeason, setWallArtNight, shadeLift } from './wallart.js';
 
 // 계절 값 (바닥 잔디 색, 눈 덮임). 바닥과 지붕 셰이더가 함께 쓴다
 const SEASON_U = { uGrass: { value: new THREE.Vector3(1, 1, 1) }, uSnow: { value: 0 } };
@@ -2526,7 +2527,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
     areaLabels.push({ name: a.name, x: a.c[0], y: terrain.heightAt(a.c[0], a.c[1]) + 4, z: a.c[1], kind: 'area' });
   }
 
-  await ivyReady(); // 담쟁이 그림은 담쟁이 일꾼이 그린다 (wallart.js)
+  await paintReady(); // 담쟁이·건물 외관 그림은 그림 일꾼이 그린다 (paintjobs.js)
   await paths.ready; // 길 세모는 길 깔기 일꾼이 그동안 쌓는다 (paths.js): 첫 화면 전에 다 받는다
   let lastT = 0;
   return {

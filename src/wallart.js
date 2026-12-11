@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { HAWK, HAWK_ASPECT } from './hawk.js';
 import { paintIvy } from './ivypaint.js';
+import { paintJob } from './paintjobs.js';
 
 function pip(x, z, pts) {
   let inside = false;
@@ -248,7 +249,7 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
   let t = (seed % 233280) + 1;
   const r = () => (t = (t * 9301 + 49297) % 233280) / 233280;
   const X = (x) => x * ppm, Y = (y) => H - y * ppm;
-  // 붓질은 적기만 하고 (S 줄기, L 잎) 그리기는 담쟁이 일꾼이 한다 (ivyPaintJob). 적는 순서·값은 예전에 바로 그리던 것과 같다
+  // 붓질은 적기만 하고 (S 줄기, L 잎) 그리기는 그림 일꾼이 한다 (ivyPaintJob). 적는 순서·값은 예전에 바로 그리던 것과 같다
   const S = [], L = [];
   const leaves = [];
   const grow = (x, y, top, dx, w, depth) => {
@@ -277,29 +278,10 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
   return { leaf, stem, job: { W, H, S: Float64Array.from(S), L: Float64Array.from(L) } };
 }
 
-// 담쟁이 그림 일꾼 (ivyworker.js): 이 모듈을 부를 때 미리 띄운다. 일꾼이나 OffscreenCanvas 를 못 쓰면 여기서 바로 그린다
-const IVY = { W: null, jobs: new Map(), id: 0, all: [] };
-if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && !globalThis.__noIvyWorker) {
-  try {
-    IVY.W = new Worker(new URL('./ivyworker.js', import.meta.url), { type: 'module' });
-    IVY.W.onmessage = (e) => { const J = IVY.jobs.get(e.data.id); if (!J) return; IVY.jobs.delete(e.data.id); if (e.data.error) J.here(e.data.error); else J.put(e.data.leaf, e.data.stem); };
-    IVY.W.onerror = (e) => { e.preventDefault?.(); IVY.W = null; for (const J of [...IVY.jobs.values()]) J.here('worker error'); IVY.jobs.clear(); };
-  } catch (e) { IVY.W = null; }
-}
+// 담쟁이 그림은 그림 일꾼이 그린다 (paintjobs.js). 일꾼을 못 쓰면 여기서 바로 그린다
 function ivyPaintJob(leaf, stem, job, texs) {
-  const paintHere = () => paintIvy(stem.getContext('2d'), leaf.getContext('2d'), job.S, job.L);
-  if (!IVY.W) { paintHere(); return; }
-  IVY.all.push(new Promise((resolve) => {
-    const id = ++IVY.id;
-    IVY.jobs.set(id, {
-      put: (a, b) => { leaf.getContext('2d').drawImage(a, 0, 0); stem.getContext('2d').drawImage(b, 0, 0); a.close(); b.close(); for (const t of texs) t.needsUpdate = true; resolve(); },
-      here: (why) => { console.warn('담쟁이 일꾼 실패, 화면 쪽에서 그린다:', why); paintHere(); for (const t of texs) t.needsUpdate = true; resolve(); },
-    });
-    IVY.W.postMessage({ id, ...job });
-  }));
+  paintJob('ivy', job, [leaf, stem], texs, () => paintIvy(stem.getContext('2d'), leaf.getContext('2d'), job.S, job.L));
 }
-// 담쟁이 그림을 다 받으면 풀린다 (world.js 가 첫 화면 전에 기다린다)
-export function ivyReady() { const L = IVY.all; IVY.all = []; return Promise.all(L); }
 
 // 태양광 그늘 루버 (b.louvers { faces, from, d, pitch, frame }): 면 앞 쇠 틀에 층마다 기울여 단 태양광판 두 줄 (100주년기념관 나동 남쪽 면,
 // 캠퍼스맵 37번 사진 3). 층마다 바닥 높이에 d m 내민 선반, 바깥 끝에 pitch m 마다 세로 기둥(1층 위 ~ 지붕 밑), 판은 아래 끝이 벽 쪽

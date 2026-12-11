@@ -405,8 +405,10 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     return runs;
   };
   // 층: 면(광장, 주차장) < 보도 < 차도 < 선. 겹치면 위층이 이긴다
-  const stream = W && newDrapeStream();
-  const [base, ground, road, lines] = [0, 1, 2, 3].map((i) => (W ? new DrapeRec(stream, i, [H, H0]) : new Builder(H, terrain)));
+  // 일꾼마다 제 몫(SPLIT)의 줄을 따로 적는다: 쌓기(면·보도·차도·선)는 서로 상관없이 제 부름 순서만 지키면 된다. 줄을 복사하지 않고 옮겨 보낸다
+  const streams = W && SPLIT.map(() => newDrapeStream()), share = [];
+  SPLIT.forEach((ids, k) => { for (const id of ids) share[id] = k; });
+  const [base, ground, road, lines] = [0, 1, 2, 3].map((i) => (W ? new DrapeRec(streams[share[i]], i, [H, H0]) : new Builder(H, terrain)));
   // 지형을 그리지 않는 구멍(지하 주차장 경사로)에는 아무것도 깔지 않는다 (경사로 바닥은 garage.js 가 깐다)
   const HB = holes.map((pts) => ({ pts, minx: Math.min(...pts.map((p) => p[0])), maxx: Math.max(...pts.map((p) => p[0])), minz: Math.min(...pts.map((p) => p[1])), maxz: Math.max(...pts.map((p) => p[1])) }));
   for (const b of [base, ground, road, lines]) b.holes = HB;
@@ -1346,12 +1348,11 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   const res = { group, crossings, signals, diamonds, stalls, gapCells: gapFill.cells, fillets: filR, zebra, walkOn: (x, z) => walkC.any(x, z) || areaR.on(x, z), carOn: (x, z) => carC.any(x, z), tris: 0 };
   const count = () => { res.tris = meshes.reduce((t, m) => t + (m.geometry.attributes.position?.count || 0), 0) / 3; };
   if (!W) { count(); res.ready = Promise.resolve(); return res; }
-  // ready: 일꾼들이 쌓은 배열을 메시에 넣으면 풀린다 (world.js 가 첫 화면 전에 기다린다). 일꾼 둘이 나눠 쌓는다: 차도(세모 절반 남짓) / 면·보도·선.
+  // ready: 일꾼들이 쌓은 배열을 메시에 넣으면 풀린다 (world.js 가 첫 화면 전에 기다린다). 일꾼 셋이 나눠 쌓는다 (SPLIT).
   // 모듈을 다 부른 일꾼에게는 줄을 옮겨 보낸다 (복사 없이). 아직 못 떴으면 복사해 보내고 여기 남겨, 일꾼이 실패하면 남은 줄로 여기서 쌓는다
-  const n = stream.n, A = stream.a, SPLIT = [[2], [0, 1, 3]], outs = [], arg = { H, H0, terrain, n };
-  const T = terrain, base0 = { terrain: { x0: T.x0, z0: T.z0, step: T.step, nx: T.nx, nz: T.nz, w: T.w, d: T.d, h: T.h }, decks: deckAt?.state ? deckAt.state() : null, n };
+  const outs = [], T = terrain, base0 = { terrain: { x0: T.x0, z0: T.z0, step: T.step, nx: T.nx, nz: T.nz, w: T.w, d: T.d, h: T.h }, decks: deckAt?.state ? deckAt.state() : null };
   res.ready = Promise.all(W.map((Wk, k) => new Promise((resolve) => {
-    const ids = SPLIT[k], S = k === W.length - 1 ? A : A.slice(0, n), keep = Wk.ready ? null : S;
+    const ids = SPLIT[k], n = streams[k].n, S = streams[k].a, keep = Wk.ready ? null : S, arg = { H, H0, terrain, n };
     const finish = (arrs) => { ids.forEach((id, j) => { outs[id] = arrs[j]; }); resolve(); };
     const local = (why, L) => { console.warn('길 깔기 일꾼 실패, 화면 쪽에서 쌓는다:', why); finish(replayHere(L, ids, arg)); };
     Wk.onmessage = (e) => {
@@ -1360,7 +1361,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
       if (e.data.error) local(e.data.error, new Float64Array(e.data.stream)); else finish(e.data.out);
     };
     Wk.onerror = (e) => { e.preventDefault?.(); Wk.terminate(); local(e.message || 'worker error', keep); }; // 줄을 보낸 뒤 못 떴다 (보내기 전 실패는 startWorker 가 거른다)
-    const msg = { ...base0, stream: S.buffer, ids };
+    const msg = { ...base0, stream: S.buffer, n, ids };
     if (Wk.ready) Wk.postMessage(msg, [S.buffer]); else Wk.postMessage(msg);
   }))).then(() => { meshes.forEach((m, i) => { if (outs[i]) m.geometry = geometryOf(outs[i]); }); count(); });
   return res;
@@ -1375,7 +1376,7 @@ function replayHere(L, ids, { H, H0, terrain, n }) {
 }
 
 // 일꾼은 이 모듈을 부를 때 미리 띄운다: 일꾼 모듈(three 포함)을 부르는 데 1.6초 걸렸고, 길 짓기 중에 띄우면 그 사이 화면 쪽이 바빠
-// 줄을 보낸 뒤 0.7초를 더 기다렸다. 두 번째 세상 짓기부터는 그때 새로 띄운다. 못 쓰면 null (일꾼 둘 중 하나라도 못 띄우면 일꾼 없이)
+// 줄을 보낸 뒤 0.7초를 더 기다렸다. 두 번째 세상 짓기부터는 그때 새로 띄운다. 못 쓰면 null (일꾼 하나라도 못 띄우면 일꾼 없이)
 function newWorker() {
   if (typeof Worker === 'undefined' || globalThis.__noPathWorker) return null;
   try {
@@ -1385,7 +1386,9 @@ function newWorker() {
     return W;
   } catch (e) { return null; }
 }
-const newWorkers = () => { const L = [newWorker(), newWorker()]; if (L.every(Boolean)) return L; for (const W of L) W?.terminate(); return null; };
+// 일꾼 셋의 몫: 차도(세모 절반 남짓) / 면 / 보도·선 (일꾼 둘일 때 면·보도·선이 차도보다 0.4초 늦어 화면 쪽이 기다렸다)
+const SPLIT = [[2], [0], [1, 3]];
+const newWorkers = () => { const L = SPLIT.map(() => newWorker()); if (L.every(Boolean)) return L; for (const W of L) W?.terminate(); return null; };
 let preWorkers = newWorkers();
 function startWorker() {
   let L = preWorkers || newWorkers(); preWorkers = null;

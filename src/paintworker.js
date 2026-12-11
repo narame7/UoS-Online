@@ -1,0 +1,18 @@
+// 그림 일꾼: 화면 쪽이 적어 보낸 붓질을 OffscreenCanvas 에 그려 그림(ImageBitmap)으로 돌려준다 (paintjobs.js).
+// 담쟁이 잎 수만 개(0.3초 남짓), 건물 외관 70장을 그리는 동안 화면 쪽은 건물·길을 짓는다
+import { paintIvy } from './ivypaint.js';
+import { replayCanvas } from './canvasrec.js';
+
+self.onmessage = (e) => {
+  const { id, kind, job, sizes } = e.data;
+  try {
+    const cs = sizes.map(([w, h]) => new OffscreenCanvas(w, h)), gs = cs.map((c) => c.getContext('2d'));
+    if (kind === 'ivy') paintIvy(gs[1], gs[0], job.S, job.L); // 캔버스 순서: 잎, 줄기
+    else if (kind === 'rec') job.forEach((rec, i) => replayCanvas(gs[i], rec));
+    else throw new Error('모르는 그림 ' + kind);
+    const bitmaps = cs.map((c) => c.transferToImageBitmap());
+    self.postMessage({ id, bitmaps }, bitmaps);
+  } catch (err) {
+    self.postMessage({ id, error: String(err) });
+  }
+};

@@ -4,6 +4,8 @@
 // 캠퍼스 건물 외관은 위키미디어 공용의 사진(CC BY-SA)과 항공사진을 보고 색과 창 모양을 정했다.
 // 사진 자체는 쓰지 않고, 벽 재료, 색, 창 배치만 따라 그린다.
 import * as THREE from 'three';
+import { CanvasRec, replayCanvas } from './canvasrec.js';
+import { paintJob } from './paintjobs.js';
 
 const BAY = 128, FLOOR = 128, PARA = 32;
 export const FW = BAY * 4, FH = PARA + FLOOR * 6, FLOOR_V = FLOOR / FH;
@@ -341,9 +343,13 @@ function rng(seed) {
   return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
 }
 
+// 바탕 색은 한 번만 읽어 둔다 (벽돌 한 장마다 부른다: 색 글 읽기와 sRGB 바꾸기가 반이었다. 읽은 값을 복사해 쓰니 값은 같다)
+const SHADE_BASE = new Map(), SHADE_T = new THREE.Color(), SHADE_WHITE = new THREE.Color(1, 1, 1);
 function shade(hex, k) {
-  const c = new THREE.Color(hex);
-  if (k >= 0) c.lerp(new THREE.Color(1, 1, 1), k); else c.multiplyScalar(1 + k);
+  let b = SHADE_BASE.get(hex);
+  if (!b) { b = new THREE.Color(hex); SHADE_BASE.set(hex, b); }
+  const c = SHADE_T.copy(b);
+  if (k >= 0) c.lerp(SHADE_WHITE, k); else c.multiplyScalar(1 + k);
   return '#' + c.getHexString();
 }
 
@@ -678,7 +684,8 @@ export function paintFacade(spec, seed, scale = 1) {
   // 밤 창문 그림은 흐릿해도 되므로 절반 크기
   const c = document.createElement('canvas'); c.width = FW * scale; c.height = FH * scale;
   const e = document.createElement('canvas'); e.width = FW * scale / 2; e.height = FH * scale / 2;
-  const g = c.getContext('2d'), ge = e.getContext('2d');
+  // 붓질은 적기만 하고 그림 일꾼이 그린다 (canvasrec.js, paintjobs.js). 적는 부름과 순서는 바로 그릴 때와 같다
+  const g = new CanvasRec(), ge = new CanvasRec();
   g.setTransform(scale, 0, 0, scale, 0, 0); ge.setTransform(scale / 2, 0, 0, scale / 2, 0, 0);
   const r = rng(seed);
   ge.fillStyle = '#000'; ge.fillRect(0, 0, FW, FH);
@@ -713,5 +720,7 @@ export function paintFacade(spec, seed, scale = 1) {
     t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  return { map: mk(c), em: mk(e) };
+  const map = mk(c), em = mk(e), recs = [g.take(), ge.take()];
+  paintJob('rec', recs, [c, e], [map, em], () => { replayCanvas(c.getContext('2d'), recs[0]); replayCanvas(e.getContext('2d'), recs[1]); });
+  return { map, em };
 }
