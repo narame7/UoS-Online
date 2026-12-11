@@ -91,3 +91,17 @@ export class BoxRunNI {
     return g;
   }
 }
+
+// 나중에 펼쳐 합칠 목록에 넣는 옮기기만 한 상자 표시: { box: [w, h, d, x, y, z] }. expandBoxRecs 가 이어진 표시들을 BoxRunNI 한 덩이로 적고,
+// 다른 지오메트리는 펼쳐(index 가 있으면) 그 자리에 둔다. mergeGeometries(expandBoxRecs(list)) 는 상자마다 boxNIAt 로 만들어 펼쳐 합친 것과 같은 값
+export const boxRec = (w, h, d, x, y, z) => ({ box: [w, h, d, x, y, z] });
+export function expandBoxRecs(list) {
+  const out = []; let run = null;
+  for (const g of list) {
+    if (g.box) { (run ||= new BoxRunNI()).add(...g.box); continue; }
+    if (run) { out.push(run.geometry()); run = null; }
+    out.push(g.index ? g.toNonIndexed() : g);
+  }
+  if (run) out.push(run.geometry());
+  return out;
+}
