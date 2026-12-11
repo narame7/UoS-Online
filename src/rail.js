@@ -277,33 +277,13 @@ export function buildRails(plan, data, terrain, opts) {
       for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
       for (let x = x0; x <= x1; x += 2) for (let z = z0; z <= z1; z += 2) if (pointInPoly(x, z, pts)) ys.push(HM(x, z));
     }
-    const y0 = Math.min(...ys) - 0.3, top = Math.max(...ys) + 1.15;
-    yellow.push(flatPoly(pts, top));
-    plat.push(flatPoly(offsetPoly(pts, -0.75), top + 0.01));
-    for (let i = 0; i < pts.length; i++) {
-      const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length], L = Math.hypot(bx - ax, bz - az);
-      if (L < 0.05) continue;
-      const g = new THREE.PlaneGeometry(L, top - y0);
-      g.rotateY(Math.atan2(-(bz - az), bx - ax));
-      g.translate((ax + bx) / 2, (top + y0) / 2, (az + bz) / 2);
-      platSide.push(g);
-    }
-    let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
-    for (const [x, z] of pts) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
-    colliders.push({ pts, minx, maxx, minz, maxz, top });
-    if (!a.shelter) continue;
-    // 지붕: 승강장 긴 축을 따라 기둥, 그 위 얇은 판
+    // 긴 축: 높이 토막과 지붕이 쓴다
     const cx = a.c[0], cz = a.c[1];
     let sxx = 0, szz = 0, sxz = 0;
     for (const [x, z] of pts) { sxx += (x - cx) ** 2; szz += (z - cz) ** 2; sxz += (x - cx) * (z - cz); }
-    const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(ang), uz = Math.sin(ang);
+    const ang = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux;
     const proj = pts.map(([x, z]) => (x - cx) * ux + (z - cz) * uz), u0 = Math.min(...proj), u1 = Math.max(...proj);
-    const rt = top + 3.6;
-    const roofPts = offsetPoly(pts, -0.4);
-    // 선상역사 밑은 지붕을 뺀다: 회기역은 역 건물(6m 평지붕)이 승강장 가운데를 덮는데, 승강장 지붕 판(승강장 위 3.6m)이 그보다
-    // 높아 역 지붕 위로 파란 띠 둘이 떠 보였다 (항공사진엔 역 지붕만 보인다). 0.5m 마다 승강장 가로 단면 가운데가 역 건물 안인지 보고,
-    // 밖인 토막(1m 넘는)만 지붕을 반평면 둘로 잘라 깐다. 역 건물에 안 걸친 승강장은 예전 그대로 한 장
-    const vx = -uz, vz = ux, mid = (u) => {
+    const span = (u) => { // 긴 축 u 자리 가로 단면 [t0, t1] (t: 가로 방향)
       let t0 = Infinity, t1 = -Infinity;
       for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) {
         const pa = (pts[i][0] - cx) * ux + (pts[i][1] - cz) * uz - u, pb = (pts[k][0] - cx) * ux + (pts[k][1] - cz) * uz - u;
@@ -311,16 +291,9 @@ export function buildRails(plan, data, terrain, opts) {
         const f = pa / (pa - pb), t = (pts[i][0] + (pts[k][0] - pts[i][0]) * f - cx) * vx + (pts[i][1] + (pts[k][1] - pts[i][1]) * f - cz) * vz;
         t0 = Math.min(t0, t); t1 = Math.max(t1, t);
       }
-      return t0 > t1 ? null : [cx + ux * u + vx * (t0 + t1) / 2, cz + uz * u + vz * (t0 + t1) / 2];
+      return t0 > t1 ? null : [t0, t1];
     };
-    const underSt = (x, z) => data.buildings.some((b) => b.kind === 'train_station' && pointInPoly(x, z, b.pts));
-    const open = [];
-    for (let u = u0, a = null; u <= u1 + 0.5; u += 0.5) {
-      const m = u <= u1 ? mid(u) : null, out = m && !underSt(m[0], m[1]);
-      if (out && a === null) a = u;
-      if (!out && a !== null) { open.push([a, u - 0.5]); a = null; }
-    }
-    const whole = open.length === 1 && open[0][0] <= u0 + 0.5 && open[0][1] >= u1 - 1;
+    const mid = (u) => { const q = span(u); return q && [cx + ux * u + vx * (q[0] + q[1]) / 2, cz + uz * u + vz * (q[0] + q[1]) / 2]; };
     const half = (P, c, sg) => { // (p - 중심)·u 가 c 보다 sg 쪽인 부분만
       const o = [];
       for (let i = 0; i < P.length; i++) {
@@ -330,15 +303,88 @@ export function buildRails(plan, data, terrain, opts) {
       }
       return o;
     };
-    for (const RP of whole ? [roofPts] : open.filter(([a, b]) => b - a > 1).map(([a, b]) => half(half(roofPts, a <= u0 + 0.5 ? -1e9 : a, 1), b >= u1 - 0.5 ? 1e9 : b, -1))) {
+    const clip = (P, lo, hi) => half(half(P, lo, 1), hi, -1);
+    // 높이 토막: 승강장 땅 높낮이가 0.6m 안이면 예전처럼 한 장 (땅 최고점 + 1.15). 넘으면 긴 축으로 약 2m 토막마다 그 토막 땅 최고점 + 1.15 를 잡는다.
+    // 회기역 남서쪽 두 승강장은 끝 20m 땅이 4m 솟는데, 승강장 전체를 그 높이로 평평하게 두어 역 쪽 선로 옆에선 승강장이 5m 벽이었다
+    // (선로는 땅을 따라 깔린다)
+    let strips;
+    if (Math.max(...ys) - Math.min(...ys) <= 0.6) strips = [[-1e9, 1e9, Math.max(...ys) + 1.15, Math.min(...ys) - 0.3]];
+    else {
+      strips = [];
+      const n = Math.max(1, Math.round((u1 - u0) / 2)), du = (u1 - u0) / n;
+      for (let k = 0; k < n; k++) {
+        const ua = u0 + k * du, ub = ua + du, hs = [];
+        for (let q = 0; q <= 2; q++) {
+          const u = Math.min(u1 - 0.01, Math.max(u0 + 0.01, ua + q * du / 2)), sp = span(u);
+          if (!sp) continue;
+          for (let t = sp[0]; t < sp[1] + 0.5; t += 1) { const tt = Math.min(t, sp[1]); hs.push(HM(cx + ux * u + vx * tt, cz + uz * u + vz * tt)); }
+        }
+        pts.forEach(([x, z], m) => { if (proj[m] >= ua - 1e-6 && proj[m] <= ub + 1e-6) hs.push(H(x, z)); });
+        if (!hs.length) continue;
+        strips.push([k ? ua : -1e9, k < n - 1 ? ub : 1e9, Math.max(...hs) + 1.15, Math.min(...hs) - 0.3]);
+      }
+    }
+    const one = strips.length === 1, inset = offsetPoly(pts, -0.75);
+    // 토막마다 평평하면 계단(지붕은 2m 판이 엇갈린 줄무늬)이 되어, 윗면은 토막 가운데 높이를 잇는 꺾은선을 따라 기울인다 (토막 경계에서 이어진다)
+    const mids = strips.map((q) => [(Math.max(q[0], u0) + Math.min(q[1], u1)) / 2, q[2]]);
+    const prof = (u) => {
+      if (u <= mids[0][0]) return mids[0][1];
+      for (let k = 1; k < mids.length; k++) if (u <= mids[k][0]) { const [ua, ha] = mids[k - 1], [ub, hb] = mids[k]; return ha + (hb - ha) * (u - ua) / (ub - ua || 1); }
+      return mids[mids.length - 1][1];
+    };
+    const bend = (g, flat, off) => { // flat 높이(±0.3m) 꼭짓점을 그 자리 윤곽 높이 + off 로
+      if (one) return g;
+      const Q = g.attributes.position;
+      for (let i = 0; i < Q.count; i++) { const y = Q.getY(i); if (Math.abs(y - flat) <= 0.3) Q.setY(i, y + prof((Q.getX(i) - cx) * ux + (Q.getZ(i) - cz) * uz) + off - flat); }
+      g.computeVertexNormals();
+      return g;
+    };
+    for (const [sa, sb, top, y0] of strips) {
+      const P = one ? pts : clip(pts, sa, sb);
+      if (P.length < 3) continue;
+      yellow.push(bend(flatPoly(P, top), top, 0));
+      const I = one ? inset : clip(inset, sa, sb);
+      if (I.length >= 3) plat.push(bend(flatPoly(I, top + 0.01), top + 0.01, 0.01));
+      for (let i = 0; i < P.length; i++) {
+        const [ax, az] = P[i], [bx, bz] = P[(i + 1) % P.length], L = Math.hypot(bx - ax, bz - az);
+        if (L < 0.05) continue;
+        const g = new THREE.PlaneGeometry(L, top - y0);
+        g.rotateY(Math.atan2(-(bz - az), bx - ax));
+        g.translate((ax + bx) / 2, (top + y0) / 2, (az + bz) / 2);
+        platSide.push(bend(g, top, 0));
+      }
+      let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
+      for (const [x, z] of P) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
+      colliders.push({ pts: P, minx, maxx, minz, maxz, top });
+    }
+    if (!a.shelter) continue;
+    // 지붕: 승강장 긴 축을 따라 기둥, 그 위 얇은 판 (승강장 윗면 + 3.6m, 윗면처럼 기울인다)
+    const roofPts = offsetPoly(pts, -0.4);
+    // 선상역사 밑은 지붕을 뺀다: 회기역은 역 건물(6m 평지붕)이 승강장 가운데를 덮는데, 승강장 지붕 판(승강장 위 3.6m)이 그보다
+    // 높아 역 지붕 위로 파란 띠 둘이 떠 보였다 (항공사진엔 역 지붕만 보인다). 0.5m 마다 승강장 가로 단면 가운데가 역 건물 안인지 보고,
+    // 밖인 토막(1m 넘는)만 지붕을 반평면 둘로 잘라 깐다. 역 건물에 안 걸친 승강장은 예전 그대로 한 장
+    const underSt = (x, z) => data.buildings.some((b) => b.kind === 'train_station' && pointInPoly(x, z, b.pts));
+    const open = [];
+    for (let u = u0, a = null; u <= u1 + 0.5; u += 0.5) {
+      const m = u <= u1 ? mid(u) : null, out = m && !underSt(m[0], m[1]);
+      if (out && a === null) a = u;
+      if (!out && a !== null) { open.push([a, u - 0.5]); a = null; }
+    }
+    const whole = open.length === 1 && open[0][0] <= u0 + 0.5 && open[0][1] >= u1 - 1;
+    const runs = whole ? [[-1e9, 1e9]] : open.filter(([a, b]) => b - a > 1).map(([a, b]) => [a <= u0 + 0.5 ? -1e9 : a, b >= u1 - 0.5 ? 1e9 : b]);
+    for (const [ra, rb] of runs) for (const [sa, sb, top] of strips) {
+      const lo = Math.max(ra, sa), hi = Math.min(rb, sb);
+      if (hi - lo < 0.05) continue;
+      const RP = whole && one ? roofPts : clip(roofPts, lo, hi);
       if (RP.length < 3) continue;
       const rg = new THREE.ExtrudeGeometry(new THREE.Shape(RP.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: 0.25, bevelEnabled: false });
-      rg.rotateX(-Math.PI / 2); rg.translate(0, rt, 0);
-      roofs.push(rg);
+      rg.rotateX(-Math.PI / 2); rg.translate(0, top + 3.6, 0);
+      roofs.push(bend(rg, top + 3.6, 3.6));
     }
     for (let u = u0 + 4; u < u1 - 2; u += 9) {
       const x = cx + ux * u, z = cz + uz * u;
       if (!pointInPoly(x, z, pts) || (!whole && underSt(x, z))) continue;
+      const top = prof(u), rt = top + 3.6;
       const g = new THREE.BoxGeometry(0.28, rt - top, 0.28); g.translate(x, (top + rt) / 2, z);
       posts.push(g);
     }
