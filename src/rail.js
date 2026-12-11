@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { roadW } from './landscape.js';
 import { meshHeight } from './paths.js';
+import { polyBox } from './pip.js';
 
 const GAUGE = 1.435, RIBBON = 2.7, STEP = 4;
 
@@ -33,15 +34,20 @@ const segHits = (ax, az, bx, bz, P) => pointInPoly(ax, az, P) || pointInPoly(bx,
   const D = P[(i + 1) % P.length], cr = (px, pz, qx, qz, rx, rz) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
   return cr(ax, az, bx, bz, ...C) * cr(ax, az, bx, bz, ...D) < 0 && cr(...C, ...D, ax, az) * cr(...C, ...D, bx, bz) < 0;
 });
+// 조각 상자와 보행로 토막 상자가 1cm 넘게 떨어져 있으면 segHits 를 묻지 않는다 (끝점이 안에 있거나 변과 엇갈리려면 상자가 겹쳐야 한다. 같은 답).
+// 모든 보행로 토막(수천 개)마다 조각마다 다각형을 다 돌았다
 function cutByFootways(pts, roads, half = 1.5) {
   let pieces = [pts];
+  const BX = new Map(), box = (P) => { let b = BX.get(P); if (!b) { b = polyBox(P); BX.set(P, b); } return b; }, M = 0.01;
   for (const r of roads) {
     if (r.t !== 'footway') continue;
     for (let i = 1; i < r.pts.length; i++) {
       const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], L = Math.hypot(bx - ax, bz - az);
       if (L < 0.1) continue;
+      const x0 = Math.min(ax, bx) - M, x1 = Math.max(ax, bx) + M, z0 = Math.min(az, bz) - M, z1 = Math.max(az, bz) + M;
+      if (pieces.every((P) => { const b = box(P); return b[0] > x1 || b[1] < x0 || b[2] > z1 || b[3] < z0; })) continue;
       const nx = -(bz - az) / L, nz = (bx - ax) / L, c = nx * ax + nz * az;
-      pieces = pieces.flatMap((P) => (segHits(ax, az, bx, bz, P) ? [keepSide(P, nx, nz, c - half), keepSide(P, -nx, -nz, -(c + half))].filter((q) => q.length >= 3) : [P]));
+      pieces = pieces.flatMap((P) => { const b = box(P); if (b[0] > x1 || b[1] < x0 || b[2] > z1 || b[3] < z0) return [P]; return segHits(ax, az, bx, bz, P) ? [keepSide(P, nx, nz, c - half), keepSide(P, -nx, -nz, -(c + half))].filter((q) => q.length >= 3) : [P]; });
     }
   }
   return pieces;
@@ -66,12 +72,14 @@ class SegGrid {
     const z0 = Math.floor(Math.min(seg.az, seg.bz) / c), z1 = Math.floor(Math.max(seg.az, seg.bz) / c);
     for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) { const k = i * 100003 + j; if (!this.m.has(k)) this.m.set(k, []); this.m.get(k).push(seg); }
   }
-  near(x, z, r) {
-    const c = this.c, out = new Set();
+  // 근처 칸 선분마다 f(s), 참이 나오면 그만두고 참. 칸 둘에 걸친 선분은 두 번 볼 수 있어 "있나"·"가장 가까운 거리" 묻기에만 쓴다
+  // (예전 near 는 부를 때마다 Set 을 만들어 겹친 선분을 걸렀다. 답은 같다)
+  some(x, z, r, f) {
+    const c = this.c;
     for (let i = Math.floor((x - r) / c); i <= Math.floor((x + r) / c); i++) for (let j = Math.floor((z - r) / c); j <= Math.floor((z + r) / c); j++) {
-      const a = this.m.get(i * 100003 + j); if (a) for (const s of a) out.add(s);
+      const a = this.m.get(i * 100003 + j); if (a) for (let k = 0; k < a.length; k++) if (f(a[k])) return true;
     }
-    return out;
+    return false;
   }
 }
 const segDist = (s, x, z) => {
@@ -112,11 +120,7 @@ export function planRails(data, terrain) {
   };
   // 점마다 엇갈리는 길이 덮는가 (길 폭 절반 + 1m 안, 길과 선로가 25도 넘게 엇갈림)
   const crossed = (x, z, tx, tz, pad = 1) => {
-    for (const s of roads.near(x, z, 10)) {
-      if (Math.abs(s.dx * tx + s.dz * tz) > 0.9) continue;
-      if (segDist(s, x, z) < s.w + pad) return true;
-    }
-    return false;
+    return roads.some(x, z, 10, (s) => !(Math.abs(s.dx * tx + s.dz * tz) > 0.9) && segDist(s, x, z) < s.w + pad);
   };
   const tracks = lines.map((r) => {
     const P = resample(r.pts, STEP);
@@ -137,7 +141,7 @@ export function planRails(data, terrain) {
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = x0 + i * step, z = z0 + j * step;
     let d = Infinity;
-    for (const s of segs.near(x, z, 12)) d = Math.min(d, segDist(s, x, z));
+    segs.some(x, z, 12, (s) => { d = Math.min(d, segDist(s, x, z)); return false; });
     dist[j * nx + i] = d;
   }
   const mask = new Uint8Array(nx * nz);
@@ -145,9 +149,7 @@ export function planRails(data, terrain) {
     const k = j * nx + i, x = x0 + i * step, z = z0 + j * step;
     if (dist[k] > 4) continue;
     if (inBuilding(x, z, 1.5, false)) continue;
-    let nearRoad = false;
-    for (const s of roads.near(x, z, 10)) if (segDist(s, x, z) < s.w + 2.5) { nearRoad = true; break; }
-    if (!nearRoad) mask[k] = 1;
+    if (!roads.some(x, z, 10, (s) => segDist(s, x, z) < s.w + 2.5)) mask[k] = 1;
   }
   // 선로 띠 안에서만 이웃끼리 평균 (띠 밖 땅에 끌리지 않게): 약 40m 길이로 고르게 펴진다
   const h = terrain.h, tmp = new Float32Array(h.length);
@@ -195,14 +197,19 @@ function sleeperTexture() {
 }
 
 // 긴 띠/면을 모으는 도구
+const QUAD_UV = [[0, 0], [1, 0], [1, 1], [0, 1]];
 class Buf {
   constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; }
-  quad(a, b, c, d, uv = [[0, 0], [1, 0], [1, 1], [0, 1]], col = null) {
+  // 꼭짓점 a, b, c, d ([x, y, z]), uv 넷 ([u, v]), col [r, g, b]. 펼쳐 넣기(...)와 임시 배열 없이 같은 차례로 바로 넣는다
+  quad(a, b, c, d, uv = QUAD_UV, col = null) {
     const k = this.p.length / 3;
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz) || 1;
     nx /= L; ny /= L; nz /= L;
-    for (const [q, t] of [[a, uv[0]], [b, uv[1]], [c, uv[2]], [d, uv[3]]]) { this.p.push(...q); this.n.push(nx, ny, nz); this.uv.push(...t); if (col) this.c.push(...col); }
+    this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    this.n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    this.uv.push(uv[0][0], uv[0][1], uv[1][0], uv[1][1], uv[2][0], uv[2][1], uv[3][0], uv[3][1]);
+    if (col) this.c.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
     this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
   }
   geo() {
@@ -452,9 +459,7 @@ export function buildRails(plan, data, terrain, opts) {
       // 다른 선로가 없는 쪽에 기둥
       for (const side of [1, -1]) {
         const off = 2.9 * side, px = b.x - b.tz * off, pz = b.z + b.tx * off;
-        let clear = true;
-        for (const s of all.near(px, pz, 4)) if (s.t !== t && segDist(s, px, pz) < 2.4) { clear = false; break; }
-        if (!clear) continue;
+        if (all.some(px, pz, 4, (s) => s.t !== t && segDist(s, px, pz) < 2.4)) continue; // 다른 선로가 가깝다
         const y = H(px, pz) - 0.3, top = yb + 7.4;
         const g = new THREE.BoxGeometry(0.32, top - y, 0.32); g.translate(px, (y + top) / 2, pz); poleG.push(g);
         // 선로 위로 뻗은 팔

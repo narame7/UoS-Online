@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight } from './paths.js';
+import { polyBox, inBox } from './pip.js';
 
 function pointInPoly(x, z, pts) {
   let inside = false;
@@ -109,6 +110,7 @@ export function buildBridges(data, terrain, waters, opts) {
   const group = new THREE.Group(), surfaces = [], walls = [];
   const deckW = [], deckC = [], under = [], woodR = [], metalR = [], piers = [];
   const H = (x, z) => terrain.heightAt(x, z), HM = meshHeight(terrain);
+  let bldBox = null; // 건물 상자 (구름다리 끝 찾기에서 처음 쓸 때 만든다)
   const waterAt = (x, z) => waters.find((w) => pointInPoly(x, z, w.pts));
   const CAR = new Set(['service', 'residential', 'tertiary', 'secondary', 'primary', 'trunk', 'unclassified', 'living_street']);
   const carRoads = data.roads.filter((o) => !o.area && !o.br && CAR.has(o.t) && o.pts.length > 1);
@@ -141,7 +143,8 @@ export function buildBridges(data, terrain, waters, opts) {
     // flat 다리의 끝은 건물 안 (법학관 구름다리 → 2층 문, entrances.js 다섯째 값): 판이 건물 벽을 넘는 곳을 막는다.
     //   막지 않으면 판 끝에서 1층을 비운 필로티 동을 지나 땅으로 떨어졌다 (사용자 2026-12-08). bottom: 판 밑 길·필로티에서는 막지 않는다
     if (r.flat) {
-      const inB = (x, z) => data.buildings.some((o) => o.pts && pointInPoly(x, z, o.pts));
+      const BB = (bldBox ||= data.buildings.map((o) => (o.pts ? polyBox(o.pts) : null))); // 건물 상자 (밖이면 다각형 판정이 늘 거짓, pip.js)
+      const inB = (x, z) => data.buildings.some((o, k) => o.pts && inBox(BB[k], x, z) && pointInPoly(x, z, o.pts));
       const k = P.findIndex((p) => inB(p.x, p.z));
       if (k > 0) {
         const A = P[k - 1], B = P[k];
@@ -255,8 +258,10 @@ export function buildBridges(data, terrain, waters, opts) {
   // 하늘못 물가 나무 울타리
   const walksAll = data.roads.filter((r) => !r.area && r.pts.length > 1 && ['footway', 'pedestrian', 'path', 'steps', 'cycleway'].includes(r.t));
   const brEnds = data.roads.filter((r) => r.br).flatMap((r) => [r.pts[0], r.pts[r.pts.length - 1]]);
-  const nearOther = (x, z, self) => walksAll.some((o) => {
-    if (o === self) return false;
+  // 보행로 상자를 2.41m 넓혀 그 밖이면 건너뛴다 (토막까지 거리 < 2.4 인 점은 그 상자 안. 답은 같다)
+  const walkBox = walksAll.map((o) => { const b = polyBox(o.pts); return [b[0] - 2.41, b[1] + 2.41, b[2] - 2.41, b[3] + 2.41]; });
+  const nearOther = (x, z, self) => walksAll.some((o, k) => {
+    if (o === self || !inBox(walkBox[k], x, z)) return false;
     for (let i = 1; i < o.pts.length; i++) {
       const [ax, az] = o.pts[i - 1], [bx, bz] = o.pts[i], ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9;
       const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / LL));
