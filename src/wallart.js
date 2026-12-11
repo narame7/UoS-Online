@@ -501,6 +501,14 @@ export function buildGableTrim(b, ring, H, opts = {}) {
 //   tree { at: [x, z], r, h, on }: 옥상 정원 작은 나무 (줄기 + 둥근 잎 덩이, r 은 잎 반지름, h 는 잎 가운데 높이). on m 위 (화단 위)
 //   pavilion { at: [x, z], w, d, h, ang, color, roofColor }: 옥상 정자 (기둥 넷 + 네모뿔 지붕), ang 도만큼 돌림
 // kind column: 뜬 조각 밑 둥근 기둥 (at, r, 위 끝 = 그 조각의 뜬 높이 ctx.liftY 또는 base + h), 충돌체 있음
+// 펼친(index 없는) 상자를 크기마다 한 번만 만들어 두고 복제해 준다. 옥상 태양광 틀·난간이 같은 크기 상자를 수천 개 만들고
+// put 에서 하나씩 펼쳤다. 펼친 뒤 돌리고 옮겨도 꼭짓점마다 같은 셈이라 값이 같다
+const BOX_NI = new Map();
+function boxNI(w, h, d) {
+  const k = w + ',' + h + ',' + d; let g = BOX_NI.get(k);
+  if (!g) { g = new THREE.BoxGeometry(w, h, d).toNonIndexed(); BOX_NI.set(k, g); }
+  return g.clone();
+}
 export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
   const group = new THREE.Group(); group.name = '옥상 소품';
   const byColor = {}, colliders = [];
@@ -516,9 +524,9 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
       const h = p.h ?? 1.1, c = p.color || '#8d9194';
       for (let i = 0; i + 1 < p.pts.length; i++) {
         const [xa, za] = p.pts[i], [xb, zb] = p.pts[i + 1], L = Math.hypot(xb - xa, zb - za), ang = Math.atan2(zb - za, xb - xa);
-        for (const [yy, t] of [[h, 0.05], [h * 0.5, 0.03]]) { const g = new THREE.BoxGeometry(L + 0.05, t, t); g.rotateY(-ang); g.translate((xa + xb) / 2, top + yy, (za + zb) / 2); put(c, g); }
+        for (const [yy, t] of [[h, 0.05], [h * 0.5, 0.03]]) { const g = boxNI(L + 0.05, t, t); g.rotateY(-ang); g.translate((xa + xb) / 2, top + yy, (za + zb) / 2); put(c, g); }
         const n = Math.max(1, Math.round(L / 1.5));
-        for (let k = 0; k <= n; k++) { if (k === 0 && i > 0) continue; const g = new THREE.BoxGeometry(0.05, h, 0.05); g.translate(xa + (xb - xa) * k / n, top + h / 2, za + (zb - za) * k / n); put(c, g); }
+        for (let k = 0; k <= n; k++) { if (k === 0 && i > 0) continue; const g = boxNI(0.05, h, 0.05); g.translate(xa + (xb - xa) * k / n, top + h / 2, za + (zb - za) * k / n); put(c, g); }
       }
     } else if (p.kind === 'box') {
       // ground: 지붕 대신 땅 위 (꼭짓점 가운데 가장 낮은 땅에서 h, 0.3m 묻는다). louver: 앞면(louver 번째 변 바깥) 가로 살
@@ -533,7 +541,7 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
         let nx = -(q[1] - a[1]) / L, nz = (q[0] - a[0]) / L; if ((a[0] - cx) * nx + (a[1] - cz) * nz < 0) { nx = -nx; nz = -nz; }
         const ang = Math.atan2(q[1] - a[1], q[0] - a[0]), y1 = base + hh;
         for (let y = base + 0.45; y < y1 - 0.08; y += 0.11) {
-          const s = new THREE.BoxGeometry(L - 0.12, 0.035, 0.05); s.rotateY(-ang); s.translate((a[0] + q[0]) / 2 + nx * 0.02, y, (a[1] + q[1]) / 2 + nz * 0.02); put(p.louverColor || '#2d3033', s);
+          const s = boxNI(L - 0.12, 0.035, 0.05); s.rotateY(-ang); s.translate((a[0] + q[0]) / 2 + nx * 0.02, y, (a[1] + q[1]) / 2 + nz * 0.02); put(p.louverColor || '#2d3033', s);
         }
       }
       if (p.solid) { const xs = p.pts.map((q) => q[0]), zs = p.pts.map((q) => q[1]); colliders.push({ pts: p.pts, minx: Math.min(...xs), maxx: Math.max(...xs), minz: Math.min(...zs), maxz: Math.max(...zs), top: base + hh, name: b.name }); }
@@ -547,16 +555,16 @@ export function buildRoofProps(b, top, y0, opts = {}, ctx = {}) {
       for (let x = x0; x <= x1 + 1e-6; x += gx) for (let z = z0; z < z1; z += 0.5) { // z 방향 틀 (안쪽 토막만)
         const za = z, zb = Math.min(z1, z + 0.5), xc = Math.min(x, x1 - 0.04);
         if (!inside(xc + (x === x0 ? 0.05 : 0), (za + zb) / 2)) continue;
-        const b = new THREE.BoxGeometry(0.08, 0.06, zb - za); b.translate(xc + (x === x0 ? 0.04 : 0), top + h + t + 0.03, (za + zb) / 2); put(fc, b);
+        const b = boxNI(0.08, 0.06, zb - za); b.translate(xc + (x === x0 ? 0.04 : 0), top + h + t + 0.03, (za + zb) / 2); put(fc, b);
       }
       for (let z = z0; z <= z1 + 1e-6; z += gz) for (let x = x0; x < x1; x += 0.5) {
         const xa = x, xb = Math.min(x1, x + 0.5), zc = Math.min(Math.max(z, z0 + 0.04), z1 - 0.04);
         if (!inside((xa + xb) / 2, zc)) continue;
-        const b = new THREE.BoxGeometry(xb - xa, 0.06, 0.08); b.translate((xa + xb) / 2, top + h + t + 0.03, zc); put(fc, b);
+        const b = boxNI(xb - xa, 0.06, 0.08); b.translate((xa + xb) / 2, top + h + t + 0.03, zc); put(fc, b);
       }
       for (let x = x0 + 0.3; x <= x1 - 0.2; x += gp) for (let z = z0 + 0.3; z <= z1 - 0.2; z += gp) {
         if (!inside(x, z)) continue;
-        const c = new THREE.BoxGeometry(0.14, h, 0.14); c.translate(x, top + h / 2, z); put(fc, c);
+        const c = boxNI(0.14, h, 0.14); c.translate(x, top + h / 2, z); put(fc, c);
       }
     } else if (p.kind === 'column') {
       const [x, z] = p.at, r = p.r ?? 0.35, ya = y0 - 0.2, yb = ctx.liftY ?? (b.base ?? y0) + (p.h ?? 3.6);
