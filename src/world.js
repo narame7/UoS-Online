@@ -874,13 +874,21 @@ function ivyHoles(S, pts, bay, uOff, base, fh, n, F3) { // F3: frame3d 가 있�
   };
 }
 
+// 늘어나는 Float32 배열 (외관 벽 정점): room(m) 으로 m 칸 자리를 만들고 a[n…] 에 바로 적는다. push 는 유리 지붕 세모가 쓴다
+class GrowF32 {
+  constructor(k) { this.a = new Float32Array(k); this.n = 0; }
+  room(m) { if (this.n + m > this.a.length) { const b = new Float32Array(Math.max(this.a.length * 2, this.n + m)); b.set(this.a.subarray(0, this.n)); this.a = b; } return this.a; }
+  push(x, y, z) { const k = arguments.length, a = this.room(k); a[this.n++] = x; a[this.n++] = y; if (k > 2) a[this.n++] = z; } // 유리 지붕 roofTri (RT = push('glass')): 2·3개씩
+  take() { const r = this.a.slice(0, this.n); this.a = new Float32Array(0); return r; }
+}
 function buildBuildings(data, terrain, opts) {
   const parts = {}; // 외관 이름 -> 벽 정점
   const specs = {};
   const roof = { pos: [], nor: [], col: [] };
   const colliders = [], labels = [], domes = [], arts = [];
   const tint = new THREE.Color(), rc = new THREE.Color();
-  const push = (key) => (parts[key] ||= { pos: [], nor: [], uv: [], col: [] });
+  // 외관 벽 정점은 처음부터 Float32 배열에 적는다: 보통 배열에 push 하고 다 쌓은 뒤 Float32 로 옮기는 데 0.3초 남짓 걸렸다 (적는 값의 반올림은 같다)
+  const push = (key) => (parts[key] ||= { pos: new GrowF32(3 << 12), nor: new GrowF32(3 << 12), uv: new GrowF32(2 << 12), col: new GrowF32(3 << 12) });
   const RV = FLOOR_V;
 
   const glassFrames = [];
@@ -1122,9 +1130,14 @@ function buildBuildings(data, terrain, opts) {
       const nx = (z1 - z0) / len, nz = -(x1 - x0) / len; // 바깥쪽
       const quad = (ya0, ya1, yb0, yb1, va, vb) => {
         // (p0 아래, p1 위, p1 아래), (p0 아래, p0 위, p1 위)
-        P.pos.push(x0, ya0, z0, x1, yb1, z1, x1, ya1, z1, x0, ya0, z0, x0, yb0, z0, x1, yb1, z1);
-        P.uv.push(u0, va, u1, vb, u1, va, u0, va, u0, vb, u1, vb);
-        for (let k = 0; k < 6; k++) { P.nor.push(nx, 0, nz); P.col.push(tint.r, tint.g, tint.b); }
+        const a = P.pos.room(18); let n = P.pos.n;
+        a[n] = x0; a[n + 1] = ya0; a[n + 2] = z0; a[n + 3] = x1; a[n + 4] = yb1; a[n + 5] = z1; a[n + 6] = x1; a[n + 7] = ya1; a[n + 8] = z1;
+        a[n + 9] = x0; a[n + 10] = ya0; a[n + 11] = z0; a[n + 12] = x0; a[n + 13] = yb0; a[n + 14] = z0; a[n + 15] = x1; a[n + 16] = yb1; a[n + 17] = z1; P.pos.n = n + 18;
+        const u = P.uv.room(12); n = P.uv.n;
+        u[n] = u0; u[n + 1] = va; u[n + 2] = u1; u[n + 3] = vb; u[n + 4] = u1; u[n + 5] = va; u[n + 6] = u0; u[n + 7] = va; u[n + 8] = u0; u[n + 9] = vb; u[n + 10] = u1; u[n + 11] = vb; P.uv.n = n + 12;
+        const N = P.nor.room(18), C = P.col.room(18), r = tint.r, g = tint.g, bl = tint.b; n = P.nor.n;
+        for (let k = 0; k < 18; k += 3) { N[n + k] = nx; N[n + k + 1] = 0; N[n + k + 2] = nz; C[n + k] = r; C[n + k + 1] = g; C[n + k + 2] = bl; }
+        P.nor.n = P.col.n = n + 18;
       };
       const seg = [x0, z0, x1, z1];
       for (const [ya, yb, va, vb] of (plainG && faceMatch(blankG, nx, nz, seg) ? plainG : plain && faceMatch(b.blank, nx, nz, seg) ? plain : bands)) quad(ya, ya, yb, yb, va, vb);
@@ -1346,10 +1359,10 @@ function buildBuildings(data, terrain, opts) {
   let seed = 11;
   for (const [key, P] of Object.entries(parts)) {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(P.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(P.nor, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(P.uv, 2));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(P.col, 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P.pos.take(), 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(P.nor.take(), 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(P.uv.take(), 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(P.col.take(), 3));
     let mat;
     const glass = key === 'glass';
     if (glass) {
