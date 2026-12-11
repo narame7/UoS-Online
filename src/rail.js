@@ -300,12 +300,45 @@ export function buildRails(plan, data, terrain, opts) {
     const proj = pts.map(([x, z]) => (x - cx) * ux + (z - cz) * uz), u0 = Math.min(...proj), u1 = Math.max(...proj);
     const rt = top + 3.6;
     const roofPts = offsetPoly(pts, -0.4);
-    const rg = new THREE.ExtrudeGeometry(new THREE.Shape(roofPts.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: 0.25, bevelEnabled: false });
-    rg.rotateX(-Math.PI / 2); rg.translate(0, rt, 0);
-    roofs.push(rg);
+    // 선상역사 밑은 지붕을 뺀다: 회기역은 역 건물(6m 평지붕)이 승강장 가운데를 덮는데, 승강장 지붕 판(승강장 위 3.6m)이 그보다
+    // 높아 역 지붕 위로 파란 띠 둘이 떠 보였다 (항공사진엔 역 지붕만 보인다). 0.5m 마다 승강장 가로 단면 가운데가 역 건물 안인지 보고,
+    // 밖인 토막(1m 넘는)만 지붕을 반평면 둘로 잘라 깐다. 역 건물에 안 걸친 승강장은 예전 그대로 한 장
+    const vx = -uz, vz = ux, mid = (u) => {
+      let t0 = Infinity, t1 = -Infinity;
+      for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) {
+        const pa = (pts[i][0] - cx) * ux + (pts[i][1] - cz) * uz - u, pb = (pts[k][0] - cx) * ux + (pts[k][1] - cz) * uz - u;
+        if ((pa >= 0) === (pb >= 0)) continue;
+        const f = pa / (pa - pb), t = (pts[i][0] + (pts[k][0] - pts[i][0]) * f - cx) * vx + (pts[i][1] + (pts[k][1] - pts[i][1]) * f - cz) * vz;
+        t0 = Math.min(t0, t); t1 = Math.max(t1, t);
+      }
+      return t0 > t1 ? null : [cx + ux * u + vx * (t0 + t1) / 2, cz + uz * u + vz * (t0 + t1) / 2];
+    };
+    const underSt = (x, z) => data.buildings.some((b) => b.kind === 'train_station' && pointInPoly(x, z, b.pts));
+    const open = [];
+    for (let u = u0, a = null; u <= u1 + 0.5; u += 0.5) {
+      const m = u <= u1 ? mid(u) : null, out = m && !underSt(m[0], m[1]);
+      if (out && a === null) a = u;
+      if (!out && a !== null) { open.push([a, u - 0.5]); a = null; }
+    }
+    const whole = open.length === 1 && open[0][0] <= u0 + 0.5 && open[0][1] >= u1 - 1;
+    const half = (P, c, sg) => { // (p - 중심)·u 가 c 보다 sg 쪽인 부분만
+      const o = [];
+      for (let i = 0; i < P.length; i++) {
+        const A = P[i], B = P[(i + 1) % P.length], da = sg * ((A[0] - cx) * ux + (A[1] - cz) * uz - c), db = sg * ((B[0] - cx) * ux + (B[1] - cz) * uz - c);
+        if (da >= 0) o.push(A);
+        if ((da >= 0) !== (db >= 0)) { const f = da / (da - db); o.push([A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f]); }
+      }
+      return o;
+    };
+    for (const RP of whole ? [roofPts] : open.filter(([a, b]) => b - a > 1).map(([a, b]) => half(half(roofPts, a <= u0 + 0.5 ? -1e9 : a, 1), b >= u1 - 0.5 ? 1e9 : b, -1))) {
+      if (RP.length < 3) continue;
+      const rg = new THREE.ExtrudeGeometry(new THREE.Shape(RP.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: 0.25, bevelEnabled: false });
+      rg.rotateX(-Math.PI / 2); rg.translate(0, rt, 0);
+      roofs.push(rg);
+    }
     for (let u = u0 + 4; u < u1 - 2; u += 9) {
       const x = cx + ux * u, z = cz + uz * u;
-      if (!pointInPoly(x, z, pts)) continue;
+      if (!pointInPoly(x, z, pts) || (!whole && underSt(x, z))) continue;
       const g = new THREE.BoxGeometry(0.28, rt - top, 0.28); g.translate(x, (top + rt) / 2, z);
       posts.push(g);
     }
