@@ -140,16 +140,29 @@ export function buildCourts(data, terrain, opts) {
   const solids = { post: [], net: [], tape: [], board: [], rim: [], fence: [], rail: [] };
   const posts = [];
   const walks = data.roads.filter((r) => !r.area && ['footway', 'pedestrian', 'path', 'service', 'steps'].includes(r.t));
+  // 길마다 꼭짓점 상자와 덧값(service 15m): 상자까지 거리 + 덧값이 지금 가장 가까운 값보다 크면 그 길 꼭짓점은 볼 필요가 없다 (같은 답)
+  const walkBox = walks.map((w) => { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (const [x, z] of w.pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; } return [x0, x1, z0, z1, w.t === 'service' ? 15 : 0]; });
   // 차도 위인가 (차도 폭 + 40cm)
   const CAR_W = { service: 4.6, residential: 6.5, unclassified: 6, living_street: 5, tertiary: 10, secondary: 15, primary: 15, secondary_link: 8, tertiary_link: 8 };
   const cars = data.roads.filter((r) => !r.area && CAR_W[r.t] && r.pts.length > 1);
   // 차도마다 테두리 상자 (+h): 그 밖 점은 토막마다 보는 상자 검사도 다 걸러지니 길째 건너뛴다 (결과 같음, 처음 물을 때 한 번 잰다)
-  let carBB = null;
-  const onCar = (x, z) => (carBB ||= cars.map((r) => {
-    const h = (r.w || CAR_W[r.t]) / 2 + 0.4; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const [px, pz] of r.pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, pz); z1 = Math.max(z1, pz); }
-    return [x0 - h, x1 + h, z0 - h, z1 + h];
-  })) && cars.some((r, k) => {
+  // 상자를 20m 칸 색인에 넣어 그 점이 든 칸의 차도만 본다 (점이 든 상자는 늘 그 칸에 걸쳐 있다. "있나" 묻기라 차례는 상관없다)
+  let carBB = null, carGrid = null;
+  const CG = 20, cgKey = (i, j) => i * 100003 + j;
+  const onCar = (x, z) => {
+    if (!carBB) {
+      carBB = cars.map((r) => {
+        const h = (r.w || CAR_W[r.t]) / 2 + 0.4; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const [px, pz] of r.pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, pz); z1 = Math.max(z1, pz); }
+        return [x0 - h, x1 + h, z0 - h, z1 + h];
+      });
+      carGrid = new Map();
+      carBB.forEach((B, k) => { for (let i = Math.floor(B[0] / CG); i <= Math.floor(B[1] / CG); i++) for (let j = Math.floor(B[2] / CG); j <= Math.floor(B[3] / CG); j++) { const q = cgKey(i, j); let L = carGrid.get(q); if (!L) carGrid.set(q, (L = [])); L.push(k); } });
+    }
+    const L = carGrid.get(cgKey(Math.floor(x / CG), Math.floor(z / CG)));
+    return !!L && L.some((k) => onCarRoad(cars[k], k, x, z));
+  };
+  const onCarRoad = (r, k, x, z) => {
     const B = carBB[k]; if (x < B[0] || x > B[1] || z < B[2] || z > B[3]) return false;
     const h = (r.w || CAR_W[r.t]) / 2 + 0.4;
     for (let i = 1; i < r.pts.length; i++) {
@@ -159,7 +172,7 @@ export function buildCourts(data, terrain, opts) {
       if (Math.hypot(x - ax - ex * t, z - az - ez * t) < h) return true;
     }
     return false;
-  });
+  };
 
   const courts = data.areas.filter((a) => a.t === 'leisure=pitch' && (a.sport === 'tennis' || a.sport === 'basketball' || a.sport === 'jokgu'));
   const tennis = courts.filter((a) => a.sport === 'tennis');
@@ -236,7 +249,11 @@ export function buildCourts(data, terrain, opts) {
         const q = pts[(i + 1) % pts.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]), mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
         if (L < 4 || shared(mx, mz)) return;
         let d = Infinity;
-        for (const w of walks) for (const [x, z] of w.pts) d = Math.min(d, Math.hypot(x - mx, z - mz) + (w.t === 'service' ? 15 : 0));
+        walks.forEach((w, k) => {
+          const b = walkBox[k];
+          if (Math.hypot(Math.max(0, b[0] - mx, mx - b[1]), Math.max(0, b[2] - mz, mz - b[3])) + b[4] > d + 1e-9) return;
+          for (const [x, z] of w.pts) d = Math.min(d, Math.hypot(x - mx, z - mz) + (w.t === 'service' ? 15 : 0));
+        });
         if (d < anyD) { anyD = d; any = i; }
         if (a.level !== undefined) {
           const dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L, nx = -dz * sg, nz = dx * sg, top = a.level + 0.1;

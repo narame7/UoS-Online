@@ -66,6 +66,20 @@ export const PATTERN_GLSL = `
   diffuseColor.rgb *= patF * (0.92 + dnT * 0.16);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95), uSnow * (0.45 - pat.z * 0.3) * smoothstep(0.35, 0.75, dnT));`;
 
+// 다각형 변을 줄(z = z0 + (j + 0.5) * res, j0..j1)마다 걸칠 수 있는 것만 모아 둔다 (앞뒤 한 줄 여유). 줄마다 모든 변을 돌지 않게:
+// 만나는 점 셈과 판정은 부르는 쪽이 예전과 같은 식으로 하고, 점들은 정렬하니 모은 차례는 상관없다 (답이 같다)
+function edgeRows(pts, z0, res, j0, j1) {
+  const B = Array.from({ length: j1 - j0 + 1 }, () => []);
+  for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+    const za = Math.min(pts[a][1], pts[b][1]), zb = Math.max(pts[a][1], pts[b][1]);
+    const ja = Math.max(j0, Math.floor((za - z0) / res - 0.5) - 1), jb = Math.min(j1, Math.ceil((zb - z0) / res - 0.5) + 1);
+    for (let j = ja; j <= jb; j++) B[j - j0].push(a, b);
+  }
+  return B;
+}
+// 점 두 개면 맞바꾸기만 (sort 와 같은 차례)
+const sortNum = (X) => { if (X.length === 2) { if (X[0] > X[1]) { const t = X[0]; X[0] = X[1]; X[1] = t; } } else if (X.length > 2) X.sort((p, q) => p - q); };
+
 // 길 격자 (0.5m): 경계석을 끊을 자리
 export class Raster {
   constructor(terrain, res = 0.5) {
@@ -96,13 +110,21 @@ export class Raster {
     const j0 = Math.max(0, Math.floor((minz - this.z0) / this.res)), j1 = Math.min(this.d - 1, Math.floor((maxz - this.z0) / this.res));
     // 줄마다 변과 만나는 x 를 구해 그 오른쪽 개수가 홀수인 칸만 칠한다 (pointInPoly 와 같은 식이라 답이 같다).
     // 칸마다 다각형 전체를 돌던 때는 넓고 꼭짓점 많은 광장 면이 불러오기를 5초 남짓 잡아먹었다
-    const n = pts.length, X = [];
+    const n = pts.length, X = [], EB = n >= 12 && j1 >= j0 ? edgeRows(pts, this.z0, this.res, j0, j1) : null;
+    // 칸 가운데 x 보다 작거나 같은 점 수가 m 인 칸은 cx >= X[m-1], cx < X[m] 인 칸들: 칸마다 세지 않고 구간째 칠한다 (첫 칸은 어림한 뒤 같은 식으로 바로잡는다)
+    const x0 = this.x0, res = this.res, cxOf = (i) => x0 + (i + 0.5) * res;
+    const first = (b) => { let i = Math.min(i1 + 1, Math.max(i0, Math.ceil((b - x0) / res - 0.5))); while (i > i0 && cxOf(i - 1) >= b) i--; while (i <= i1 && cxOf(i) < b) i++; return i; };
     for (let j = j0; j <= j1; j++) {
       const z = this.z0 + (j + 0.5) * this.res; X.length = 0;
-      for (let a = 0, b = n - 1; a < n; b = a++) { const [xi, zi] = pts[a], [xj, zj] = pts[b]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
+      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const [xi, zi] = pts[E[e]], [xj, zj] = pts[E[e + 1]]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); } }
+      else for (let a = 0, b = n - 1; a < n; b = a++) { const [xi, zi] = pts[a], [xj, zj] = pts[b]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
       if (!X.length) continue;
-      X.sort((p, q) => p - q);
-      for (let i = i0, p = 0; i <= i1; i++) { const x = this.x0 + (i + 0.5) * this.res; while (p < X.length && X[p] <= x) p++; if ((X.length - p) & 1) this.a[j * this.w + i] = 1; }
+      sortNum(X);
+      const L = X.length, base = j * this.w;
+      for (let m = (L & 1) ? 0 : 1; m <= L; m += 2) {
+        const s = m ? first(X[m - 1]) : i0, e = m < L ? first(X[m]) : i1 + 1;
+        if (e > s) this.a.fill(1, base + s, base + e);
+      }
     }
     if (!(pad > 0)) return;
     // 둘레에서 pad 안: 변마다 그 변 상자(+pad) 안 칸만 polyEdgeDist 와 같은 식으로 잰다 (가장 가까운 변 거리 < pad 는 어느 한 변 거리 < pad 와 같다).
@@ -1424,13 +1446,15 @@ function gapRaster(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, cur
     let c = 1e9, d = -1e9;
     for (const p of pts) { c = Math.min(c, p[1]); d = Math.max(d, p[1]); }
     const j0 = Math.max(0, Math.ceil((c - bz0) / R - 0.5)), j1 = Math.min(NZ - 1, Math.floor((d - bz0) / R - 0.5)), xs = [];
+    const EB = pts.length >= 12 && j1 >= j0 ? edgeRows(pts, bz0, R, j0, j1) : null;
     for (let j = j0; j <= j1; j++) {
       const z = cz(j); xs.length = 0;
-      for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) { const [xi, zi] = pts[i], [xk, zk] = pts[k]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); }
-      xs.sort((a, b) => a - b);
+      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const [xi, zi] = pts[E[e]], [xk, zk] = pts[E[e + 1]]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); } }
+      else for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) { const [xi, zi] = pts[i], [xk, zk] = pts[k]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); }
+      sortNum(xs);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const i0 = Math.max(0, Math.ceil((xs[k] - bx0) / R - 0.5)), i1 = Math.min(NX - 1, Math.floor((xs[k + 1] - bx0) / R - 0.5));
-        for (let i = i0; i <= i1; i++) T[j * NX + i] = v;
+        if (i1 >= i0) T.fill(v, j * NX + i0, j * NX + i1 + 1);
       }
     }
     if (pad > 0) line([...pts, pts[0]], pad, v);
@@ -1467,7 +1491,25 @@ function gapRaster(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, cur
     else if (walkT(r) && !r.underBand) line(r.pts, widthOf(r) / 2 + (walkKind.get(r) === K.brick || walkKind.get(r) === K.white ? 0.15 : 0), walkKind.get(r) || K.walk);
   }
   for (const r of roads) if (car[r.t]) line(r.pts, widthOf(r) / 2 + (hasCurb(r) ? curbW : 0), K.car);
-  for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) if (!T[j * NX + i] && fillets.on(cx(i), cz(j))) T[j * NX + i] = K.car;
+  // 모서리 호 격자: fillets.on 이 칸마다 재던 칸 번호를 열마다·줄마다 한 번만 잰다 (같은 x, z 로 같은 식이라 답이 같다. 1000만 칸을 두 번씩 불렀다)
+  if (fillets instanceof Raster) {
+    const F = fillets, IX = new Int32Array(NX);
+    for (let i = 0; i < NX; i++) IX[i] = Math.floor((cx(i) - F.x0) / F.res);
+    for (let j = 0; j < NZ; j++) {
+      const fj = Math.floor((cz(j) - F.z0) / F.res);
+      if (fj < 0 || fj >= F.d) continue;
+      const base = fj * F.w;
+      // 그 줄에서 칠한 칸(1)이 있는 열 범위만 돈다 (IX 는 i 따라 늘기만 한다. 범위 밖 칸은 1 이 아니라 어차피 안 바뀐다)
+      const f0 = Math.max(0, IX[0]), f1 = Math.min(F.w - 1, IX[NX - 1]);
+      if (f1 < f0) continue;
+      const row = F.a.subarray(base + f0, base + f1 + 1), lo = row.indexOf(1);
+      if (lo < 0) continue;
+      const flo = f0 + lo, fhi = f0 + row.lastIndexOf(1);
+      let a = 0, b = NX;
+      while (a < b) { const m = (a + b) >> 1; if (IX[m] < flo) a = m + 1; else b = m; }
+      for (let i = a, q = j * NX + a; i < NX && IX[i] <= fhi; i++, q++) { const fi = IX[i]; if (!T[q] && F.a[base + fi] === 1) T[q] = K.car; }
+    }
+  } else for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) if (!T[j * NX + i] && fillets.on(cx(i), cz(j))) T[j * NX + i] = K.car;
   for (const I of islands) { poly(I.pts, K.island); for (const f of I.flares || []) poly(f.pts, K.car); }
   const fieldT = { 'leisure=pitch': 1, 'leisure=track': 1, 'leisure=playground': 1, 'leisure=stadium': 1 };
   for (const a of data.areas) if (fieldT[a.t]) poly(a.pts, FIELD);
@@ -1475,11 +1517,23 @@ function gapRaster(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, cur
   for (const p of keepOut) poly(p, KEEP);
   // 캠퍼스 밖은 지킨다 (줄마다 경계와 만나는 점으로 안팎)
   const C = data.campus;
+  // 변마다 걸칠 수 있는 줄(앞뒤 한 줄 더)에만 넣어 두고 줄마다 그 변만 본다 (만나는 점은 같은 식, 정렬하니 넣은 차례는 상관없다)
+  const EB = Array.from({ length: NZ }, () => []);
+  for (let i = 0, k = C.length - 1; i < C.length; k = i++) {
+    const za = Math.min(C[i][1], C[k][1]), zb = Math.max(C[i][1], C[k][1]);
+    const ja = Math.max(0, Math.floor((za - bz0) / R - 0.5) - 1), jb = Math.min(NZ - 1, Math.ceil((zb - bz0) / R - 0.5) + 1);
+    for (let j = ja; j <= jb; j++) EB[j].push(i, k);
+  }
   for (let j = 0; j < NZ; j++) {
-    const z = cz(j), xs = [];
-    for (let i = 0, k = C.length - 1; i < C.length; k = i++) { const [xi, zi] = C[i], [xk, zk] = C[k]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); }
+    const z = cz(j), xs = [], E = EB[j];
+    for (let e = 0; e < E.length; e += 2) { const [xi, zi] = C[E[e]], [xk, zk] = C[E[e + 1]]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); }
     xs.sort((a, b) => a - b);
-    for (let i = 0, n = 0; i < NX; i++) { const x = cx(i); while (n < xs.length && xs[n] < x) n++; if (!(n & 1)) T[j * NX + i] = KEEP; }
+    // 칸마다 세던 것을 구간째 칠한다: 왼쪽 경계 수가 n 인 칸은 cx > xs[n-1] 이고 cx <= xs[n] 인 칸들 (첫 칸은 어림한 뒤 같은 cx 식으로 바로잡는다. 답이 같다)
+    const first = (b) => { let i = Math.max(0, Math.min(NX, Math.ceil((b - bx0) / R - 0.5))); while (i > 0 && cx(i - 1) > b) i--; while (i < NX && cx(i) <= b) i++; return i; };
+    for (let n = 0; n <= xs.length; n += 2) {
+      const s = n ? first(xs[n - 1]) : 0, e = n < xs.length ? first(xs[n]) : NX;
+      if (e > s) T.fill(KEEP, j * NX + s, j * NX + e);
+    }
   }
   return { T, NX, NZ, bx0, bz0 };
 }
