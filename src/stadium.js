@@ -6,6 +6,7 @@
 //   서쪽 곧은 100m 레인 5개는 북쪽 스탠드까지, 동쪽 50m 레인 5개, 북쪽 레인 너머 농구장 두 면,
 //   서쪽, 북쪽, 동쪽 계단식 스탠드. 동쪽 스탠드 뒤(맨 윗단 뒤 걷는 길 끝)는 과학기술관 쪽 길로 떨어지는 옹벽 5m.
 import * as THREE from 'three';
+import { boxNIXform } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 const A = (3.9 * Math.PI) / 180;
@@ -252,11 +253,8 @@ export function buildStadium(S, terrain, opts) {
     g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv');
     return g;
   };
-  const boxUV = (u0, u1, v0, v1, y0, y1) => {
-    const g = new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0);
-    g.translate((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2);
-    return g.applyMatrix4(local);
-  };
+  // 모두 add()·tint() 에서 펼쳐 합치니 펼친 상자로 바로 만든다 (boxni.js: BoxGeometry → translate → applyMatrix4(local) 와 같은 값)
+  const boxUV = (u0, u1, v0, v1, y0, y1) => boxNIXform(u1 - u0, y1 - y0, v1 - v0, [new THREE.Matrix4().makeTranslation((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2), local]);
   const minAlong = (u0, u1, v0, v1) => {
     let lo = Infinity;
     for (let a = 0; a <= 1; a += 0.1) for (let b = 0; b <= 1; b += 0.5) lo = Math.min(lo, terrain.heightAt(...W(u0 + (u1 - u0) * a, v0 + (v1 - v0) * b)), terrain.heightAt(...W(u0 + (u1 - u0) * b, v0 + (v1 - v0) * a)));

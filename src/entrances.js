@@ -4,6 +4,7 @@
 // 모양: 주출입구는 건물마다 사진을 보고 맞춘 LOOKS 를 쓴다 (사진이 없으면 얇은 판 캐노피). 화강석 단과 계단.
 // 주출입구 앞에는 판석 앞마당을 깔고, 길과 떨어져 있으면 가까운 길까지 보도를 잇는다.
 import * as THREE from 'three';
+import { boxNIXform } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { roadW } from './landscape.js';
 import { meshHeight, Raster } from './paths.js';
@@ -408,7 +409,8 @@ export function buildEntrances(ents, terrain, opts) {
     for (let i = 0; i < n.count; i++) if (n.getY(i) < -0.5) c.setXYZ(i, cu.r, cu.g, cu.b);
     return g;
   };
-  const boxAt = (e, u, v, y, w, h, d) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(u, 0, v); return place(g, e, y); };
+  // 상자는 모두 add()·tint() 에서 펼쳐 합치니 펼친 상자로 바로 만든다 (boxni.js: BoxGeometry → translate(u, 0, v) → place 행렬과 같은 값)
+  const boxAt = (e, u, v, y, w, h, d) => { X.set(e.tx, 0, e.tz); Z.set(e.nx, 0, e.nz); m.makeBasis(X, Y, Z).setPosition(e.x, y, e.z); return boxNIXform(w, h, d, [new THREE.Matrix4().makeTranslation(u, 0, v), m]); };
   const W2 = (e, u, v) => [e.x + e.tx * u + e.nx * v, e.z + e.tz * u + e.nz * v];
   // 기둥 (네모 또는 둥근), 바닥 y0 에서 y1 까지
   const pier = (e, kind, u, v, y0, y1) => {
