@@ -5,9 +5,17 @@
 import * as THREE from 'three';
 
 let U = null;
+const unit = () => {
+  if (!U) {
+    const g = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(), p = g.attributes.position.array, cid = new Uint8Array(p.length / 3);
+    for (let i = 0; i < cid.length; i++) cid[i] = (p[3 * i] < 0 ? 1 : 0) | (p[3 * i + 1] < 0 ? 2 : 0) | (p[3 * i + 2] < 0 ? 4 : 0);
+    U = { p, n: g.attributes.normal.array, uv: g.attributes.uv.array, groups: g.groups, cid };
+  }
+  return U;
+};
 export function boxNIAt(w, h, d, x, y, z) {
   if (!(w > 0 && h > 0 && d > 0 && Number.isFinite(w + h + d + x + y + z))) return new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
-  if (!U) { const g = new THREE.BoxGeometry(1, 1, 1).toNonIndexed(); U = { p: g.attributes.position.array, n: g.attributes.normal.array, uv: g.attributes.uv.array, groups: g.groups }; }
+  unit();
   const hw = w / 2, hh = h / 2, hd = d / 2, S = U.p, P = new Float32Array(S.length);
   const fx0 = Math.fround(-hw), fx1 = Math.fround(hw), fy0 = Math.fround(-hh), fy1 = Math.fround(hh), fz0 = Math.fround(-hd), fz1 = Math.fround(hd);
   for (let i = 0; i < S.length; i += 3) {
@@ -19,5 +27,35 @@ export function boxNIAt(w, h, d, x, y, z) {
   g.setAttribute('normal', new THREE.BufferAttribute(U.n.slice(), 3));
   g.setAttribute('uv', new THREE.BufferAttribute(U.uv.slice(), 2));
   for (const q of U.groups) g.addGroup(q.start, q.count, q.materialIndex);
+  return g;
+}
+
+// 행렬을 차례로 먹인 펼친 상자: g = new THREE.BoxGeometry(w, h, d); mats.forEach((m) => g.applyMatrix4(m)); g.toNonIndexed() 와 비트까지 같다.
+// (g.translate(x, y, z) 는 applyMatrix4(makeTranslation(x, y, z)) 와 같다.) 꼭짓점 값은 처음 값에만 매인 셈이라 모서리 8개만
+// THREE 의 Vector3.applyMatrix4 로 옮기고 행렬마다 Float32 로 담는다(setXYZ 처럼). 법선도 면 6개만 법선 행렬(getNormalMatrix)로 옮겨
+// 정규화한다(applyNormalMatrix 처럼). 펼친 순서는 1m 상자에서 가져온다. 크기가 0 이하이거나 수가 아니면 THREE 로 그대로 만든다
+const _v = new THREE.Vector3(), _nm = new THREE.Matrix3();
+export function boxNIXform(w, h, d, mats) {
+  if (!(w > 0 && h > 0 && d > 0 && Number.isFinite(w + h + d))) { const g = new THREE.BoxGeometry(w, h, d); for (const m of mats) g.applyMatrix4(m); return g.toNonIndexed(); }
+  const T = unit(), f32 = Math.fround, hw = w / 2, hh = h / 2, hd = d / 2;
+  const C = new Float64Array(24), N = new Float64Array(18);
+  for (let c = 0; c < 8; c++) { C[3 * c] = f32(c & 1 ? -hw : hw); C[3 * c + 1] = f32(c & 2 ? -hh : hh); C[3 * c + 2] = f32(c & 4 ? -hd : hd); }
+  for (let f = 0; f < 6; f++) for (let k = 0; k < 3; k++) N[3 * f + k] = T.n[18 * f + k]; // 면마다 꼭짓점 6개가 같은 법선
+  for (const m of mats) {
+    for (let c = 0; c < 8; c++) { _v.set(C[3 * c], C[3 * c + 1], C[3 * c + 2]).applyMatrix4(m); C[3 * c] = f32(_v.x); C[3 * c + 1] = f32(_v.y); C[3 * c + 2] = f32(_v.z); }
+    _nm.getNormalMatrix(m);
+    for (let f = 0; f < 6; f++) { _v.set(N[3 * f], N[3 * f + 1], N[3 * f + 2]).applyNormalMatrix(_nm); N[3 * f] = f32(_v.x); N[3 * f + 1] = f32(_v.y); N[3 * f + 2] = f32(_v.z); }
+  }
+  const n = T.cid.length, P = new Float32Array(3 * n), Q = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) {
+    const c = 3 * T.cid[i], f = 3 * ((i / 6) | 0);
+    P[3 * i] = C[c]; P[3 * i + 1] = C[c + 1]; P[3 * i + 2] = C[c + 2];
+    Q[3 * i] = N[f]; Q[3 * i + 1] = N[f + 1]; Q[3 * i + 2] = N[f + 2];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(Q, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(T.uv.slice(), 2));
+  for (const q of T.groups) g.addGroup(q.start, q.count, q.materialIndex);
   return g;
 }
