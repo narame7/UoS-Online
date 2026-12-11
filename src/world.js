@@ -661,7 +661,11 @@ function smoothMainRoad(data, terrain) {
     S[k].y = a / w;
   }
   // 건물 (길 가까운 것만): 안이나 3m 안은 그대로, 8m 까지 조금씩
-  const near = data.buildings.filter((b) => b.pts.length >= 3 && b.pts.some(([x, z]) => S.some((p) => Math.abs(p.x - x) < 60 && Math.abs(p.z - z) < 60)));
+  // 표본을 칸에 나눠 담아 둔다 (칸 폭을 잴 거리보다 1m 넓게: 찾는 표본은 점이 든 칸과 이웃 여덟 칸 안에 다 있다. 결과 같음)
+  const bucket = (cs, n) => { const M = new Map(); for (let k = 0; k < n; k++) { const key = Math.floor(S[k].x / cs) * 65536 + Math.floor(S[k].z / cs); let L = M.get(key); if (!L) M.set(key, (L = [])); L.push(k); } return M; };
+  const around = (M, cs, x, z, f) => { const ci = Math.floor(x / cs), cj = Math.floor(z / cs); for (let a = ci - 1; a <= ci + 1; a++) for (let c = cj - 1; c <= cj + 1; c++) { const L = M.get(a * 65536 + c); if (L) for (const k of L) if (f(k)) return true; } return false; };
+  const B60 = bucket(61, S.length);
+  const near = data.buildings.filter((b) => b.pts.length >= 3 && b.pts.some(([x, z]) => around(B60, 61, x, z, (k) => Math.abs(S[k].x - x) < 60 && Math.abs(S[k].z - z) < 60)));
   const keepB = (x, z) => {
     let d = Infinity;
     for (const b of near) { if (pointInPoly(x, z, b.pts)) return 0; d = Math.min(d, closestOnPoly(x, z, b.pts).d); }
@@ -672,17 +676,20 @@ function smoothMainRoad(data, terrain) {
   // 칸 앞만 0.5m 높아지고 칸 뒤(옹벽 …776 위, levels.js 로 정한 높이)는 그대로라 칸이 0.6 ~ 0.8m 기울었다)
   const planed = data.areas.filter((a) => a.planed).map((a) => ({ pts: a.pts, ...polyBounds(a.pts) }));
   let n = 0;
+  // 가장 가까운 표본: 이웃 칸 표본만 (거리가 같으면 앞 표본, 예전 차례대로 훑을 때와 같은 답). 맨 끝 표본은 예전처럼 빼고
+  const CS = reach + 4, BR = bucket(CS, S.length - 1);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = x0 + i * step, z = z0 + j * step;
-    if (planed.some((a) => x >= a.minx && x <= a.maxx && z >= a.minz && z <= a.maxz && pointInPoly(x, z, a.pts))) continue;
     let best = null;
-    for (let k = 0; k < S.length - 1; k++) {
+    around(BR, CS, x, z, (k) => {
       const p = S[k];
-      if (Math.abs(p.x - x) > reach + 3 || Math.abs(p.z - z) > reach + 3) continue;
+      if (Math.abs(p.x - x) > reach + 3 || Math.abs(p.z - z) > reach + 3) return false;
       const d = Math.hypot(x - p.x, z - p.z);
-      if (!best || d < best.d) best = { d, k };
-    }
+      if (!best || d < best.d || (d === best.d && k < best.k)) best = { d, k };
+      return false;
+    });
     if (!best || best.d > reach) continue;
+    if (planed.some((a) => x >= a.minx && x <= a.maxx && z >= a.minz && z <= a.maxz && pointInPoly(x, z, a.pts))) continue;
     const e = Math.max(0, best.d - halfW) / blend, sm = 1 - e * e * (3 - 2 * e), w = sm * keepB(x, z);
     if (w <= 0) continue;
     const kk = j * nx + i;
