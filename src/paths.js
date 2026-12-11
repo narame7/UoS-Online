@@ -8,19 +8,12 @@ import { laneMarks, stopSpans, laneOffset } from './lanes.js';
 import { groupSignals } from './signals.js';
 import { meshHeight, subtractConvex, Builder, DrapeRec, newDrapeStream, replayDrape, geometryOf, pathHeights } from './drape.js';
 import { GAP_R, GAP_KEEP, GAP_FIELD, gapsFrom, packGaps, unpackGaps, gapDrapes } from './gapfill.js';
+import { pointInPoly, polyBox, inBox } from './pip.js'; // 같은 다각형을 거듭 물을 때 빠른 짝홀 판정, 상자 거르기 (답은 같다)
 export { meshHeight, Builder };
 
 function rng(seed) {
   let s = (seed >>> 0) || 1;
   return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
-}
-function pointInPoly(x, z, pts) {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, zi] = pts[i], [xj, zj] = pts[j];
-    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-  }
-  return inside;
 }
 
 // 점에서 다각형 둘레까지 거리
@@ -443,7 +436,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   // 차도 옆 4.5m 띠: 이 안을 따라가는 인도는 흰 보도블록, 잔디 사이나 건물 가까이 난 길은 붉은 벽돌 (사용자 2026-12)
   const nearCar = new Raster(terrain, 1);
   for (const r of roads) if (car[r.t] && !aisle(r)) nearCar.line(r.pts, widthOf(r) / 2 + 4.5);
-  const lots = data.areas.filter((a) => a.t === 'amenity=parking');
+  const lots = data.areas.filter((a) => a.t === 'amenity=parking'), lotBox = lots.map((a) => polyBox(a.pts)); // lotBox: 주차장 상자 (lotOf 거르기)
   const dirtYards = data.areas.filter((a) => a.t === 'area:dirt'); // 흙 공터 (lots.js dirt: OSM 주차장이 실제로는 맨흙)
   for (const a of lots) lotR.poly(a.pts);
   // 띠 조각 가운데 (옆으로 o 만큼)
@@ -1111,7 +1104,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   const onZebra = (x, z) => zebra.some((c) => { const ex = x - c.x, ez = z - c.z, a = ex * c.dx + ez * c.dz, b = -ex * c.dz + ez * c.dx; return Math.abs(a) < c.half + 0.9 && Math.abs(b) < c.w / 2 + 0.6; });
   const dashed = (len, gap) => (a, b) => ((a.s + b.s) / 2) % (len + gap) < len;
   // 정차금지 노란 테두리(ROAD_MARKS ybox) 안은 차선을 긋지 않는다 (항공사진: 테두리 안엔 가운데선·차선 없이 갈림 길잡이 점선만)
-  const YBOX = ROAD_MARKS.filter((m) => m.ybox).map((m) => m.ybox), inYBox = (x, z) => YBOX.some((P) => pointInPoly(x, z, P));
+  const YBOX = ROAD_MARKS.filter((m) => m.ybox).map((m) => m.ybox), YB = YBOX.map(polyBox), inYBox = (x, z) => YBOX.some((P, k) => inBox(YB[k], x, z) && pointInPoly(x, z, P));
   for (const r of roads) {
     if (!car[r.t] || aisle(r)) continue;
     const w = widthOf(r), campus = campusOf.get(r), id = idOf.get(r);
@@ -1218,7 +1211,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) for (const q of taken.get(key(i + di, j + dj)) || []) if (!apart(q, Bx)) return true;
     return false;
   };
-  const lotOf = (x, z) => lots.find((a) => pointInPoly(x, z, a.pts));
+  const lotOf = (x, z) => lots.find((a, k) => inBox(lotBox[k], x, z) && pointInPoly(x, z, a.pts));
   // 칸 하나: 통로 쪽 가장자리 가운데 (ox, oz), 통로 방향 (ux, uz), 안쪽 방향 (nx, nz), 폭 sw (lots.js 줄은 항공사진 칸 폭, 2.3m 인 곳도 있다)
   const tryStall = (ox, oz, ux, uz, nx, nz, selfId, lot, sw = SW, fill) => {
     const P = (a, b) => [ox + ux * a + nx * b, oz + uz * a + nz * b];

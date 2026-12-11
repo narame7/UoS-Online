@@ -26,18 +26,11 @@ import { POND, planPond, buildPond } from './pond.js';
 import { nearEmblem } from './emblem.js';
 import { OSM_LAMPS, OSM_SAME, FILL_R, PHOTO_LAMPS, LED_ROAD } from './streetlamps.js';
 import { brickTexture } from './levels.js';
+import { pointInPoly } from './pip.js'; // 같은 다각형을 거듭 물을 때 빠른 짝홀 판정 (답은 같다)
 
 function rng(seed) {
   let s = (seed >>> 0) || 1;
   return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
-}
-function pointInPoly(x, z, pts) {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const [xi, zi] = pts[i], [xj, zj] = pts[j];
-    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-  }
-  return inside;
 }
 // 같은 안팎 검사를 꼭짓점 많은 다각형에 여러 번 할 때: z 2m 띠마다 그 띠에 걸친 변만 본다 (pointInPoly 와 같은 식이라 답이 같다).
 // 캠퍼스 경계(꼭짓점 340개 남짓)를 나무 자리마다 다 돌아 불러오기가 0.6초 남짓 걸렸다
