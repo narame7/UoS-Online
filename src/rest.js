@@ -31,6 +31,7 @@
 //     위키미디어 '100주년기념관.jpg'(2026-05, 남서쪽 위에서): 마당 남쪽 가 길가 생울타리 띠에 어린 가로수 한 줄 (잎 난 작은 갓, 7 ~ 8m 간격).
 //     항공사진(4월)에는 잎이 없어 갓이 안 보인다 → 생울타리 띠(항공사진 (-352, -51) → (-328, -63)) 북쪽 0.6m 에 작은 느티나무 다섯
 import * as THREE from 'three';
+import { boxNIAt } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight } from './paths.js';
 import { lawnGrassMaterial } from './music.js';
@@ -474,7 +475,8 @@ const colored = (g, hex) => {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return g.index ? g.toNonIndexed() : g;
 };
-const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+// 상자: 쓰는 곳마다 colored·toNonIndexed 로 펼쳐 합치니 펼친 상자로 바로 만든다 (boxni.js, 같은 값)
+const box = (w, h, d, x, y, z) => boxNIAt(w, h, d, x, y, z);
 // 놓기: 가운데 (x, y, z), 앞(+z 쪽 지역 축)이 바라보는 방향 rot
 const place = (g, x, y, z, rot) => g.clone().applyMatrix4(new THREE.Matrix4().makeRotationY(rot).setPosition(x, y, z));
 

@@ -7,6 +7,7 @@
 // 둥근 머리 기둥, 위아래 가로대, 촘촘한 세로살). 울타리는 다른 길이 갈라지는 곳과 다리 끝에서 끊는다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+import { boxNIAt } from './boxni.js';
 import { meshHeight } from './paths.js';
 import { polyBox, inBox } from './pip.js';
 
@@ -44,7 +45,8 @@ function beam(a, b, sx, sy) {
   g.translate((_a.x + _b.x) / 2, (_a.y + _b.y) / 2, (_a.z + _b.z) / 2);
   return g;
 }
-const post = (x, y0, y1, z, s) => { const g = new THREE.BoxGeometry(s, y1 - y0, s); g.translate(x, (y0 + y1) / 2, z); return g; };
+// 기둥 상자: 모두 add() 에서 펼쳐 합치니 펼친 상자로 바로 만든다 (boxni.js, 같은 값)
+const post = (x, y0, y1, z, s) => boxNIAt(s, y1 - y0, s, x, (y0 + y1) / 2, z);
 
 // 판재 무늬 (다리를 가로지르는 나무 판)
 function plankTexture() {
