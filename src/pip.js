@@ -46,3 +46,12 @@ export function polyBox(pts) {
   return [a - 1e-6, b + 1e-6, c - 1e-6, d + 1e-6];
 }
 export const inBox = (B, x, z) => x >= B[0] && x <= B[1] && z >= B[2] && z <= B[3];
+
+// 돌린 네모(u0 < u < u1, v0 < v < v1, W(u, v) → [x, z] 는 길이를 지키는 돌림+옮김)를 감싸는 x, z 상자, 1e-6 여유.
+// 이 상자 밖의 점은 네모에서 1e-6 넘게 떨어져 있어, local(x, z) 를 셈한 u, v (반올림 1e-13 안팎)가 네모 안일 수 없다.
+// 지형 높이 감싸개(선큰 마당, 지하주차장 경사로, 광장)가 부를 때마다 local 배열을 만들던 것을 상자 밖에선 건너뛴다
+export function rectBox(W, u0, u1, v0, v1) {
+  const c = [W(u0, v0), W(u1, v0), W(u1, v1), W(u0, v1)];
+  return { x0: Math.min(...c.map((p) => p[0])) - 1e-6, x1: Math.max(...c.map((p) => p[0])) + 1e-6, z0: Math.min(...c.map((p) => p[1])) - 1e-6, z1: Math.max(...c.map((p) => p[1])) + 1e-6 };
+}
+export const outRect = (B, x, z) => x < B.x0 || x > B.x1 || z < B.z0 || z > B.z1;

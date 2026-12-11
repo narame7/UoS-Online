@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { boxNIXform } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight } from './paths.js';
+import { rectBox, outRect } from './pip.js';
 
 // o: 계단 위 끝 가운데, t: 북쪽(계단이 내려가는 쪽). u = t 방향, v = 동쪽.
 // stair: 계단 길이, len: 북쪽 끝(북동 1층 별동 남쪽 면), v0/v1: 서쪽(계단 서쪽 가)·동쪽(옹벽 선), face: 건물 동쪽 면(u 7.7 → 23.4), corner: 건물 남쪽 면 u
@@ -139,13 +140,17 @@ export function wellHeights(WP, terrain) {
     F.tread = F.stair / F.steps;
     F.yAt = (u, v) => (u >= F.stair || (F.stairV !== undefined && v < F.stairV) ? F.floor : Math.max(F.floor, F.top - F.rise * Math.max(1, Math.ceil(u / F.tread - 1e-6))));
   }
+  // 상자 밖이면 local 을 셈하지 않는다 (pip.js rectBox: 답이 같다)
+  const wB = WP.wells.map((F) => rectBox(F.P, 0, F.len, F.v0, F.v1)), cB = WP.courts.map((F) => rectBox(F.P, 0, F.len, F.rim, F.vmax));
   terrain.heightAt = (x, z) => {
-    for (const F of WP.wells) {
-      const [u, v] = F.local(x, z);
+    for (let k = 0; k < WP.wells.length; k++) {
+      if (outRect(wB[k], x, z)) continue;
+      const F = WP.wells[k], [u, v] = F.local(x, z);
       if (u > 0 && u < F.len && v > F.v0 && v < F.v1) return F.yAt(u, v);
     }
-    for (const F of WP.courts) {
-      const [u, v] = F.local(x, z);
+    for (let k = 0; k < WP.courts.length; k++) {
+      if (outRect(cB[k], x, z)) continue;
+      const F = WP.courts[k], [u, v] = F.local(x, z);
       if (u > 0 && u < F.len && v > F.rim && v < F.vmax) return F.yAt(u, v);
     }
     return base(x, z);

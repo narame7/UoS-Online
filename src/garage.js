@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight } from './paths.js';
+import { rectBox, outRect } from './pip.js';
 
 // top: 들어가는 쪽(땅 높이) 지붕 모서리 두 점, bot: 내려간 끝(지하 입구) 두 점 — 수치지형도 기타콘크리트구조물 윤곽
 export const RAMPS = [
@@ -110,9 +111,11 @@ export function garageHeights(GP, terrain) {
     };
     G.roofAt = (u) => { const a = G.g0 + 3.1, b = Math.max(G.gL + 2.7, a - 0.3); return a + (b - a) * Math.min(1, Math.max(0, u / G.L)); };
   }
+  const rB = GP.ramps.map((G) => rectBox(G.W, 0, G.L, -G.w / 2, G.w / 2)); // 상자 밖이면 local 을 셈하지 않는다 (pip.js rectBox: 답이 같다)
   terrain.heightAt = (x, z) => {
-    for (const G of GP.ramps) {
-      const [u, v] = G.local(x, z);
+    for (let k = 0; k < GP.ramps.length; k++) {
+      if (outRect(rB[k], x, z)) continue;
+      const G = GP.ramps[k], [u, v] = G.local(x, z);
       if (u > 0 && u < G.L && Math.abs(v) < G.w / 2) return G.floorAt(u, Math.max(-G.w / 2 + TH, Math.min(G.w / 2 - TH, v)));
     }
     return base(x, z);

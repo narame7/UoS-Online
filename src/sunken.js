@@ -7,6 +7,7 @@
 // 광장 안은 지형 메시를 그리지 않고(셰이더 구멍) 바닥 높이는 광장 바닥으로 바꾼다 — 5m 격자로는 곧은 옹벽을 깎을 수 없어서.
 import * as THREE from 'three';
 import { lawnGrassMaterial } from './music.js';
+import { rectBox, outRect } from './pip.js';
 
 export const FUSION = '시대융합관';
 // 사진(정면, 지붕 위, 남쪽에서 본 잔디 단)과 항공사진: 광장 바닥은 남쪽 앞마당(v≈48)까지 길게 이어지고,
@@ -169,8 +170,9 @@ function pitFloor(P, v) {
 // 지형 메시를 만든 뒤: 광장 안에서는 지형 높이 대신 광장 바닥 (플레이어, 카메라, 이름표가 모두 이 값을 쓴다)
 export function sunkenHeights(P, terrain) {
   if (!P) return;
-  const base = terrain.heightAt.bind(terrain), [u0, u1, v0, v1] = P.hole;
+  const base = terrain.heightAt.bind(terrain), [u0, u1, v0, v1] = P.hole, B = rectBox(P.W, u0, u1, v0, v1); // 상자 밖이면 local 을 셈하지 않는다 (pip.js rectBox)
   terrain.heightAt = (x, z) => {
+    if (outRect(B, x, z)) return base(x, z);
     const [u, v] = P.local(x, z);
     return u > u0 && u < u1 && v > v0 && v < v1 ? pitFloor(P, v) : base(x, z);
   };
