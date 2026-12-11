@@ -267,12 +267,13 @@ export function gradeLevels(data, terrain) {
         if (!b.pts || b.pts.length < 3) continue;
         const B = bbox(b.pts);
         for (let i = Math.floor(B.minx / 40); i <= Math.floor(B.maxx / 40); i++) for (let j = Math.floor(B.minz / 40); j <= Math.floor(B.maxz / 40); j++) {
-          const k = i * 100003 + j; let L = bIdx.get(k); if (!L) bIdx.set(k, (L = [])); L.push(b);
+          const k = i * 100003 + j; let L = bIdx.get(k); if (!L) bIdx.set(k, (L = [])); L.push([b, b.pts, B]);
         }
       }
     }
+    // 건물 상자(1e-6 m 넓힘) 밖이면 pip 이 늘 거짓이라 건너뛴다 (pip.js polyBox 와 같은 까닭. 꼭짓점 배열이 바뀌었으면 상자 없이)
     const L = bIdx.get(Math.floor(x / 40) * 100003 + Math.floor(z / 40));
-    return !!L && L.some((b) => !b.canopy && !b.lift && b.pts.length >= 3 && pip(x, z, b.pts));
+    return !!L && L.some(([b, P, B]) => !b.canopy && !b.lift && b.pts.length >= 3 && (b.pts !== P || !(x < B.minx - 1e-6 || x > B.maxx + 1e-6 || z < B.minz - 1e-6 || z > B.maxz + 1e-6)) && pip(x, z, b.pts));
   };
   // 바깥이 더 높은 가장자리 (계단으로 오르는 쪽): 5m 격자 비탈이 판 위로 솟으니, 그 안쪽 띠(와 계단 자리)는 지형을 그리지 않는다 (지형 셰이더 구멍)
   // 그려진 지형 메시 높이 (격자 칸을 b-c 대각선으로 나눈 삼각형, world.js 지형 메시와 같게)
@@ -351,6 +352,10 @@ export function gradeLevels(data, terrain) {
   for (let k = data.roads.length - 1; k >= 0; k--) {
     const r = data.roads[k];
     if (r.area || !WALK.has(r.t) || r.pts.length < 2) continue;
+    // 길 상자(1e-6 m 넓힘)가 어느 계단 상자와도 안 겹치면 촘촘한 점 모두 inStair 가 거짓이다: 점을 만들지 않고 건너뛴다 (지도의 보행로 전부를 0.5m 로 나눴다)
+    let rx0 = Infinity, rx1 = -Infinity, rz0 = Infinity, rz1 = -Infinity;
+    for (const [x, z] of r.pts) { if (x < rx0) rx0 = x; if (x > rx1) rx1 = x; if (z < rz0) rz0 = z; if (z > rz1) rz1 = z; }
+    if (!stairBox.some(([, b]) => !(rx1 + 1e-6 < b.minx || rx0 - 1e-6 > b.maxx || rz1 + 1e-6 < b.minz || rz0 - 1e-6 > b.maxz))) continue;
     const dense = [];
     for (let i = 1; i < r.pts.length; i++) {
       const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5));

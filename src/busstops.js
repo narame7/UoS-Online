@@ -112,8 +112,13 @@ function planIsland(data, I) {
   // 섬은 횡단보도까지 늘인다: 가운데 정류장으로 건너는 횡단보도가 섬 끝에 닿는다 (lanes.js 항공사진 메모). len 은 지붕 줄 길이라,
   // 그쪽 끝 너머 ISL_T 안에서 섬 축을 가로지르는 보도 선(횡단보도)이 있으면 섬 끝을 그 선 너머 XC 까지 늘인다 (쉘터·난간·기둥 자리는 그대로)
   let lo = -half, hi = half;
+  // 축과 만나는 점은 C 에서 half + ISL_T 안이어야 쓰인다: 길 상자가 C 에서 그보다 1m 넘게 떨어진 보도는 건너뛴다 (같은 답. 지도 모든 보도를 돌았다)
+  const reach = half + ISL_T + 1;
   for (const r of data.roads) {
     if (!/^(footway|pedestrian|path)$/.test(r.t) || r.area) continue;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [x, z] of r.pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    if (Math.hypot(Math.max(0, x0 - C[0], C[0] - x1), Math.max(0, z0 - C[1], C[1] - z1)) > reach) continue;
     for (let i = 1; i < r.pts.length; i++) {
       const [a0, b0] = ab(r.pts[i - 1]), [a1, b1] = ab(r.pts[i]);
       if ((b0 > 0) === (b1 > 0)) continue;
@@ -145,8 +150,13 @@ function planIsland(data, I) {
     if (n < 2 || ![...Array(n + 1).keys()].some((k) => near(at(k)))) return [q];
     return [...Array(n).keys()].map((k) => (k === n - 1 ? q : at(k + 1)));
   });
+  // near 자리는 C 에서 nearR 안이다: 길 상자가 그보다 1m 넘게 떨어진 길은 점을 더하지 않고 건너뛴다 (dense 는 바꾸는 것이 없어 같은 답. 지도 모든 길을 4m 로 나눴다)
+  const nearR = Math.hypot(Math.max(Math.abs(lo - ISL_T), Math.abs(hi + ISL_T)), WALK_B + 6) + 1;
   for (const r of data.roads) {
     if (r.pts.length < 2 || (r.bus && r.med && r.pair === best.r.pair)) continue;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [x, z] of r.pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    if (Math.hypot(Math.max(0, x0 - C[0], C[0] - x1), Math.max(0, z0 - C[1], C[1] - z1)) > nearR) continue;
     const D = dense(r.pts);
     if (D.some(near)) r.pts = D.map((p) => { const q = move(p, WALK_B, 6); return (q[0] !== p[0] || q[1] !== p[1]) && inBld(q) ? [p[0], p[1]] : q; });
   }
