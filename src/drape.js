@@ -1,6 +1,7 @@
 // 길·면을 지형에 붙여 까는 세모 쌓기 (paths.js 에서 옮김). three 는 상대 경로로 불러 (가져오기 지도 없이) 길 깔기 일꾼(pathworker.js)에서도 돈다.
 // 같은 주소라 화면 쪽에서는 'three' 와 같은 모듈 하나를 쓴다
 import * as THREE from '../vendor/three/three.core.js';
+import { computeBoundingSphereFast } from './bsphere.js';
 
 // 지형 메시와 똑같이 삼각형으로 높이를 구한다 (격자 칸을 b-c 대각선으로 나눈 메시)
 export function meshHeight(terrain) {
@@ -237,7 +238,7 @@ export function geometryOf({ pos, nor, col, pat }) {
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('pat', new THREE.BufferAttribute(pat, 3));
-  g.computeBoundingSphere();
+  computeBoundingSphereFast(g); // computeBoundingSphere 와 같은 값 (bsphere.js)
   return g;
 }
 

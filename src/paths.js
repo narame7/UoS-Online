@@ -1431,7 +1431,8 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   res.ready = Promise.all(W.map((Wk, k) => new Promise((resolve) => {
     const ids = SPLIT[k], n = streams[k].n, S = streams[k].a, keep = Wk.ready ? null : S, gap = gapJob && ids.includes(gapJob.id) ? gapJob : null;
     const arg = { H, H0, terrain, n, after: gap && ((bs) => { if (!gapsGot) gotGaps(gapsFrom(gap)); gapDrapes(bs[gap.id], gapsGot, gap.look, gap.lift); }) };
-    const finish = (arrs) => { ids.forEach((id, j) => { outs[id] = arrs[j]; }); resolve(); };
+    // 먼저 끝난 일꾼의 배열은 받는 대로 지오메트리로 만든다 (경계 구 셈이 오래 걸린다): 화면 쪽이 남은 일꾼을 기다리는 동안 해 둔다
+    const finish = (arrs) => { ids.forEach((id, j) => { outs[id] = arrs[j] && geometryOf(arrs[j]); }); resolve(); }; // 줄이 없어 못 깐 층은 null
     const local = (why, L) => { console.warn('길 깔기 일꾼 실패, 화면 쪽에서 쌓는다:', why); finish(replayHere(L, ids, arg)); };
     Wk.onmessage = (e) => {
       if (e.data.ready) return;
@@ -1442,7 +1443,7 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     Wk.onerror = (e) => { e.preventDefault?.(); Wk.terminate(); local(e.message || 'worker error', keep); }; // 줄을 보낸 뒤 못 떴다 (보내기 전 실패는 startWorker 가 거른다)
     const msg = { ...base0, stream: S.buffer, n, ids, gap }; // gap: 격자는 복사해 보낸다 (일꾼이 실패하면 여기서 셈)
     if (Wk.ready) Wk.postMessage(msg, [S.buffer]); else Wk.postMessage(msg);
-  }))).then(() => { meshes.forEach((m, i) => { if (outs[i]) m.geometry = geometryOf(outs[i]); }); count(); });
+  }))).then(() => { meshes.forEach((m, i) => { if (outs[i]) m.geometry = outs[i]; }); count(); });
   return res;
 }
 
