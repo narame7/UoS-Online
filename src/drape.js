@@ -268,7 +268,12 @@ export class DrapeRec {
     for (let k = 0; k < S.length - 1; k++) {
       const a = S[k], b = S[k + 1];
       if (keep && !keep(a, b)) continue;
-      this.drape([[a, f0(a)], [b, f0(b)], [b, f1(b)], [a, f1(a)]].map(([p, t]) => [p.x + p.nx * t, p.z + p.nz * t]), lift, color, pat);
+      // drape([[a, f0(a)], [b, f0(b)], [b, f1(b)], [a, f1(a)]] 를 옮긴 네 점) 과 같은 숫자를 같은 차례로 줄에 바로 적는다 (토막마다 배열 열 개를 만들었다)
+      const ta = f0(a), tb = f0(b), ub = f1(b), ua = f1(a);
+      this.head(OP.drape, 1); const o = this.o; o.a[o.n++] = lift; this.cp(color, pat);
+      o.room(9); const A = o.a; A[o.n++] = 4;
+      A[o.n++] = a.x + a.nx * ta; A[o.n++] = a.z + a.nz * ta; A[o.n++] = b.x + b.nx * tb; A[o.n++] = b.z + b.nz * tb;
+      A[o.n++] = b.x + b.nx * ub; A[o.n++] = b.z + b.nz * ub; A[o.n++] = a.x + a.nx * ua; A[o.n++] = a.z + a.nz * ua;
     }
   }
   polygon(pts, lift, color, pat, cell = 2.5, holes = null) {
