@@ -9,6 +9,7 @@
 //   (옆 건물 벽이 묻히지 않게) 판을 그 위에 얹는다. rail: 관목 대신 쇠 난간. abut: 바깥이 테니스장 단인 변은 벽, 난간을 두지 않는다.
 //   경사로(와 walk 가 있는 마당) 위를 지나는 땅의 보도는 잘라내고, 가운데 선(a→b, walk)을 hidden 보도로 걷는 길 그물에 잇는다.
 import * as THREE from 'three';
+import { boxNIXform } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 export const LEVELS = [
@@ -395,10 +396,9 @@ export function buildLevels(G, terrain, opts = {}) {
     g.computeVertexNormals(); list.push(g);
   };
   const boxAt = (list, cx, cz, dx, dz, w, l, y0, y1) => { // 가운데, 방향(길이 축), 폭, 길이
-    const g = new THREE.BoxGeometry(w, y1 - y0, l);
     // 오른손 기준축 (X × Y = Z): (-dz, 0, dx) 로 두면 거울상이 되어 면이 뒤집혀(안쪽만 그려져) 단 윗면이 비어 보였다
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(dz, 0, -dx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, 0, dz)).setPosition(cx, (y0 + y1) / 2, cz);
-    list.push(g.applyMatrix4(m));
+    list.push(boxNIXform(w, y1 - y0, l, [m])); // 모두 add() 에서 펼쳐 합치니 펼친 상자로 바로 (boxni.js, BoxGeometry.applyMatrix4 와 같은 값)
   };
   const strip = (ax, az, bx, bz, nx, nz, w, top) => { // 선 a-b 에서 n 쪽으로 폭 w 인 충돌 띠
     const c = [[ax, az], [bx, bz], [bx + nx * w, bz + nz * w], [ax + nx * w, az + nz * w]];
@@ -483,6 +483,9 @@ export function buildLevels(G, terrain, opts = {}) {
     return u + v <= 1 ? a + (b - a) * u + (c - a) * v : dd + (c - dd) * (1 - u) + (b - dd) * (1 - v);
   };
   const inHole = (x, z) => G.holes.some((h) => { const dx = x - h.o[0], dz = z - h.o[1], u = dx * h.t[0] + dz * h.t[1], v = -dx * h.t[1] + dz * h.t[0]; return u > h.r[0] && u < h.r[1] && v > h.r[2] && v < h.r[3]; });
+  // 마당 판 안인가: 상자 밖이면 pip 가 늘 거짓이라 건너뛴다 (z 는 정확히, x 는 1e-6 여유. 단마다 점 15개 × 마당 수십 개를 다 셈했다)
+  const LB = LEVELS.map((L) => [L.pts, bbox(L.pts)]);
+  const inLevel = (x, z) => LB.some(([P, b]) => !(z < b.minz || z > b.maxz || x < b.minx - 1e-6 || x > b.maxx + 1e-6) && pip(x, z, P));
   for (const s of G.stairs) {
     const { d, n, len, y0, y1, steps } = s, w = s.S.w, tread = len / steps, rise = (y1 - y0) / steps;
     const P = (u, v) => [s.S.a[0] + d[0] * u + n[0] * v, s.S.a[1] + d[1] * u + n[1] * v];
@@ -495,7 +498,7 @@ export function buildLevels(G, terrain, opts = {}) {
       for (const v of [-w / 2, -w / 4, 0, w / 4, w / 2]) for (const u of [u0, (u0 + u1) / 2, u1]) {
         const [x, z] = P(u, v);
         gl = Math.min(gl, H(x, z));
-        if (!inHole(x, z) && !LEVELS.some((L) => pip(x, z, L.pts))) gh = Math.max(gh, HM(x, z)); // 마당 판 밑 땅은 판이 덮는다
+        if (!inHole(x, z) && !inLevel(x, z)) gh = Math.max(gh, HM(x, z)); // 마당 판 밑 땅은 판이 덮는다
       }
       const last = k === steps - 1;
       if (last && !topInYard) for (const v of [-w / 2, 0, w / 2]) { const [x, z] = P(u1 + 0.3, v); if (!inHole(x, z)) gh = Math.max(gh, HM(x, z)); }
