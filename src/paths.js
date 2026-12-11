@@ -111,13 +111,16 @@ export class Raster {
     // 줄마다 변과 만나는 x 를 구해 그 오른쪽 개수가 홀수인 칸만 칠한다 (pointInPoly 와 같은 식이라 답이 같다).
     // 칸마다 다각형 전체를 돌던 때는 넓고 꼭짓점 많은 광장 면이 불러오기를 5초 남짓 잡아먹었다
     const n = pts.length, X = [], EB = n >= 12 && j1 >= j0 ? edgeRows(pts, this.z0, this.res, j0, j1) : null;
+    // 꼭짓점 좌표를 숫자 배열로 한 번 풀어 둔다 (줄마다 [x, z] 를 풀어 쓰던 것. 값은 같다)
+    const PX = new Float64Array(n), PZ = new Float64Array(n);
+    for (let a = 0; a < n; a++) { PX[a] = pts[a][0]; PZ[a] = pts[a][1]; }
     // 칸 가운데 x 보다 작거나 같은 점 수가 m 인 칸은 cx >= X[m-1], cx < X[m] 인 칸들: 칸마다 세지 않고 구간째 칠한다 (첫 칸은 어림한 뒤 같은 식으로 바로잡는다)
     const x0 = this.x0, res = this.res, cxOf = (i) => x0 + (i + 0.5) * res;
     const first = (b) => { let i = Math.min(i1 + 1, Math.max(i0, Math.ceil((b - x0) / res - 0.5))); while (i > i0 && cxOf(i - 1) >= b) i--; while (i <= i1 && cxOf(i) < b) i++; return i; };
     for (let j = j0; j <= j1; j++) {
       const z = this.z0 + (j + 0.5) * this.res; X.length = 0;
-      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const [xi, zi] = pts[E[e]], [xj, zj] = pts[E[e + 1]]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); } }
-      else for (let a = 0, b = n - 1; a < n; b = a++) { const [xi, zi] = pts[a], [xj, zj] = pts[b]; if ((zi > z) !== (zj > z)) X.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
+      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const a = E[e], b = E[e + 1], zi = PZ[a], zj = PZ[b]; if ((zi > z) !== (zj > z)) { const xi = PX[a]; X.push(((PX[b] - xi) * (z - zi)) / (zj - zi) + xi); } } }
+      else for (let a = 0, b = n - 1; a < n; b = a++) { const zi = PZ[a], zj = PZ[b]; if ((zi > z) !== (zj > z)) { const xi = PX[a]; X.push(((PX[b] - xi) * (z - zi)) / (zj - zi) + xi); } }
       if (!X.length) continue;
       sortNum(X);
       const L = X.length, base = j * this.w;
@@ -1483,11 +1486,14 @@ function gapRaster(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, cur
     let c = 1e9, d = -1e9;
     for (const p of pts) { c = Math.min(c, p[1]); d = Math.max(d, p[1]); }
     const j0 = Math.max(0, Math.ceil((c - bz0) / R - 0.5)), j1 = Math.min(NZ - 1, Math.floor((d - bz0) / R - 0.5)), xs = [];
-    const EB = pts.length >= 12 && j1 >= j0 ? edgeRows(pts, bz0, R, j0, j1) : null;
+    const EB = pts.length >= 12 && j1 >= j0 ? edgeRows(pts, bz0, R, j0, j1) : null, n = pts.length;
+    // 꼭짓점 좌표를 숫자 배열로 한 번 풀어 둔다 (줄마다 [x, z] 를 풀어 쓰던 것. 값은 같다)
+    const PX = new Float64Array(n), PZ = new Float64Array(n);
+    for (let a = 0; a < n; a++) { PX[a] = pts[a][0]; PZ[a] = pts[a][1]; }
     for (let j = j0; j <= j1; j++) {
       const z = cz(j); xs.length = 0;
-      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const [xi, zi] = pts[E[e]], [xk, zk] = pts[E[e + 1]]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); } }
-      else for (let i = 0, k = pts.length - 1; i < pts.length; k = i++) { const [xi, zi] = pts[i], [xk, zk] = pts[k]; if ((zi > z) !== (zk > z)) xs.push(xi + ((z - zi) * (xk - xi)) / (zk - zi)); }
+      if (EB) { const E = EB[j - j0]; for (let e = 0; e < E.length; e += 2) { const i = E[e], k = E[e + 1], zi = PZ[i], zk = PZ[k]; if ((zi > z) !== (zk > z)) { const xi = PX[i]; xs.push(xi + ((z - zi) * (PX[k] - xi)) / (zk - zi)); } } }
+      else for (let i = 0, k = n - 1; i < n; k = i++) { const zi = PZ[i], zk = PZ[k]; if ((zi > z) !== (zk > z)) { const xi = PX[i]; xs.push(xi + ((z - zi) * (PX[k] - xi)) / (zk - zi)); } }
       sortNum(xs);
       for (let k = 0; k + 1 < xs.length; k += 2) {
         const i0 = Math.max(0, Math.ceil((xs[k] - bx0) / R - 0.5)), i1 = Math.min(NX - 1, Math.floor((xs[k + 1] - bx0) / R - 0.5));
