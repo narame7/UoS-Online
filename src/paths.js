@@ -1633,25 +1633,25 @@ function fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curb
   const hard = (v) => v > 0 && v < KEEP;
   const lim = Math.round(MAXW / R), F = new Uint8Array(NX * NZ);
   const pref = [K.apron, K.slab, K.white, K.brick, K.walk, K.lot, K.island];
-  // 네 방향마다 그 방향으로 늘어선 칸 줄을 따라가며 잔디 칸이 이어진 토막을 찾는다 (칸마다 한 번씩만 본다)
+  // 네 방향마다 잔디 칸이 이어진 토막을 찾는다. 격자를 행 차례로 훑어 토막 첫 칸(그 방향 바로 앞 칸이 잔디가 아닌 칸)에서만
+  // 앞으로 L + 1 칸까지 걸어 본다 (예전엔 세로·대각 칸 줄을 줄 따라 끝까지 걸어 칸마다 다른 메모리 줄을 읽었다).
+  // 토막은 방향마다 겹치지 않고 방향 차례도 그대로라 메움 결과는 같다. 격자 밖 앞 칸은 KEEP 로 친다 (예전 줄 첫 prev)
   for (const [di, dj] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
-    const L = di && dj ? Math.floor(lim / Math.SQRT2) : lim, diag = di && dj ? Math.SQRT2 : 1;
-    // 줄 첫 칸: 한 칸 앞이 격자 밖인 칸 = 왼쪽 열(di) + 위나 아래 줄(dj). 칸 줄들은 서로 겹치지 않아 순서는 상관없다 (예전엔 칸 전체를 훑어 골랐다)
-    const starts = [];
-    if (di) for (let j = 0; j < NZ; j++) starts.push(0, j);
-    if (dj) { const jb = dj > 0 ? 0 : NZ - 1; for (let i = di ? 1 : 0; i < NX; i++) starts.push(i, jb); }
-    for (let s = 0; s < starts.length; s += 2) {
-      let i = starts[s], j = starts[s + 1], prev = KEEP, run = 0, ri = 0, rj = 0;
-      for (; i >= 0 && j >= 0 && i < NX && j < NZ; i += di, j += dj) {
-        const v = T[j * NX + i];
-        if (!v) { if (!run) { ri = i; rj = j; } run++; continue; }
-        if (run && run <= L && hard(prev) && hard(v)) {
-          let f = 0;
-          if (prev === K.car && v === K.car) f = run * R * diag <= 0.75 ? K.car : 0;
-          else f = pref.find((p) => p === prev || p === v);
-          if (f) for (let k = 0; k < run; k++) { const q = (rj + dj * k) * NX + ri + di * k; if (!F[q]) F[q] = f; }
-        }
-        run = 0; prev = v;
+    const L = di && dj ? Math.floor(lim / Math.SQRT2) : lim, diag = di && dj ? Math.SQRT2 : 1, dq = dj * NX + di;
+    for (let j = 0; j < NZ; j++) {
+      const pj = j - dj, pin = pj >= 0 && pj < NZ;
+      for (let i = 0, q = j * NX; i < NX; i++, q++) {
+        if (T[q]) continue;
+        const pi = i - di, prev = pin && pi >= 0 && pi < NX ? T[q - dq] : KEEP;
+        if (!prev) continue; // 토막 가운데
+        if (!hard(prev)) continue; // 앞이 KEEP·운동장이면 이 토막은 안 메운다
+        let run = 1, ii = i + di, jj = j + dj, v = 0;
+        while (ii >= 0 && jj >= 0 && ii < NX && jj < NZ) { v = T[jj * NX + ii]; if (v) break; if (++run > L) break; ii += di; jj += dj; }
+        if (!v || run > L || !hard(v)) continue;
+        let f = 0;
+        if (prev === K.car && v === K.car) f = run * R * diag <= 0.75 ? K.car : 0;
+        else f = pref.find((p) => p === prev || p === v);
+        if (f) for (let k = 0, qq = q; k < run; k++, qq += dq) if (!F[qq]) F[qq] = f;
       }
     }
   }
