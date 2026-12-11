@@ -2500,6 +2500,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
   progress(0.92, '나무를 심는 중…');
   await tick();
 
+  await paths.gapsReady; // 틈 메움 칸 (길 깔기 일꾼이 셈하면 여기서 받는다)
   const L = buildLandscape(data, terrain, isBlocked, { ...opts, snowU: SEASON_U.uSnow, entrances: EP.list, waters, keepOut, gapCells: paths.gapCells, fillets: paths.fillets, fixedTrees: [...RSP.trees, ...LOT_TREES, ...STREET_TREES, ...POND_GARDEN_CHERRIES, ...POND_SOUTH_FORSYTHIA], fixedLamps: RSP.lamps, beds: [POND_GARDEN_BED, POND_SOUTH_BED], wireBalls: POND_GARDEN_BALLS, noTree: [...(MLP ? [MLP.noTree] : []), ...NO_BIG_TREES, ...(RSP.noTree || [])], noBench: RSP.noBench, pondSkip: MLP?.pond ? [MLP.pond.keep] : [] });
   L.group.name = '조경'; scene.add(L.group);
   // 길, 광장 포장은 지형 그물 위 1~9cm 에 그린다 (paths.js LIFT). 그려진 그물은 5m 칸을 세모 둘로 나눈 면이라

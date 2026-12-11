@@ -42,13 +42,22 @@ export function openRevisit(opts = {}) {
     pend.clear();
     W.postMessage({ op: 'put', entries });
   };
-  rv.memo = (name, compute, pack = (v) => v, unpack = (v) => v) => {
+  // take: 담아 둔 값이 있으면 unpack 해 준다 (없으면 undefined). put: 나중에 pack() 해 담는다 (셈이 일꾼에서 끝날 때)
+  rv.take = (name, unpack = (v) => v) => {
     if (mem.has(name)) { rv.hits.push(name); return unpack(mem.get(name)); }
     rv.misses.push(name);
-    const v = compute();
-    pend.set(name, () => pack(v));
+    return undefined;
+  };
+  rv.put = (name, pack) => {
+    pend.set(name, pack);
     clearTimeout(timer);
     timer = setTimeout(() => (globalThis.requestIdleCallback || setTimeout)(flush), 8000); // 첫 화면이 뜬 뒤 한가할 때 담는다
+  };
+  rv.memo = (name, compute, pack = (v) => v, unpack = (v) => v) => {
+    const got = rv.take(name, unpack);
+    if (got !== undefined) return got;
+    const v = compute();
+    rv.put(name, () => pack(v));
     return v;
   };
   // 이번에 담을 것이 없으면 일꾼을 닫는다 (불러오기가 끝난 뒤: memo 는 세상을 짓는 동안만 부른다)

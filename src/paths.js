@@ -7,6 +7,7 @@ import { roadW } from './landscape.js';
 import { laneMarks, stopSpans, laneOffset } from './lanes.js';
 import { groupSignals } from './signals.js';
 import { meshHeight, subtractConvex, Builder, DrapeRec, newDrapeStream, replayDrape, geometryOf, pathHeights } from './drape.js';
+import { GAP_R, GAP_KEEP, GAP_FIELD, gapsFrom, packGaps, unpackGaps, gapDrapes } from './gapfill.js';
 export { meshHeight, Builder };
 
 function rng(seed) {
@@ -1329,11 +1330,18 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   //    실제로는 경계석에 보도가 바로 붙고 건물 둘레 포장이 보도까지 이어진다 (사용자 2026-12: 곳곳에 잔디가 삐져나옴)
   //    다시 찾을 때는 브라우저에 담아 둔 결과를 쓴다 (revisit.js: 코드·자료가 같으면 값도 같다)
   const gapArgs = { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands: data.islands || [], fillets: filR, entrances, keepOut, inCampus };
-  const gapFill = revisit ? revisit.memo('fillGaps', () => fillGaps(data, gapArgs), packGaps, unpackGaps) : fillGaps(data, gapArgs);
-  {
-    const look = { [K.car]: [C.asphalt, ASPH], [K.white]: [C.white, SLAB], [K.brick]: [C.brick, BRICK], [K.slab]: [C.slab, SLAB], [K.apron]: [apronC, SLAB], [K.lot]: [C.lot, ASPH], [K.walk]: [C.walk, SLAB], [K.island]: [C.island, SLAB] };
-    for (const [x0, z0, x1, z1, k] of gapFill.rects) base.drape([[x0, z0], [x1, z0], [x1, z1], [x0, z1]], LIFT.fill, ...look[k]);
-    for (let t = 0; t < gapFill.tris.length; t += 2) base.drape(gapFill.tris[t], LIFT.fill, ...look[gapFill.tris[t + 1]]);
+  //    일꾼이 있으면 격자만 여기서 칠하고 메움 셈과 깔기는 면(base) 일꾼이 한다 (gapJob: 면 쌓기 맨 끝에 깐다, 칸 목록은 먼저 돌려준다)
+  const look = { [K.car]: [C.asphalt, ASPH], [K.white]: [C.white, SLAB], [K.brick]: [C.brick, BRICK], [K.slab]: [C.slab, SLAB], [K.apron]: [apronC, SLAB], [K.lot]: [C.lot, ASPH], [K.walk]: [C.walk, SLAB], [K.island]: [C.island, SLAB] };
+  const cachedGaps = revisit ? revisit.take('fillGaps', unpackGaps) : undefined;
+  let gapFill = cachedGaps, gapJob = null;
+  if (!gapFill && W) {
+    const plainLook = {};
+    for (const [k, [c, p]] of Object.entries(look)) plainLook[k] = [{ r: c.r, g: c.g, b: c.b }, p];
+    gapJob = { ...gapRaster(data, gapArgs), K, id: 0, lift: LIFT.fill, look: plainLook };
+  } else if (!gapFill) gapFill = fillGaps(data, gapArgs);
+  if (gapFill) {
+    gapDrapes(base, gapFill, look, LIFT.fill);
+    if (!cachedGaps && revisit) revisit.put('fillGaps', () => packGaps(gapFill));
   }
 
   const group = new THREE.Group();
@@ -1345,33 +1353,43 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   };
   const meshes = [add(base, -1, 0, '면'), add(ground, -2, 0, '보도'), add(road, -3, 0, '차도'), add(lines, -5, 1, '선')];
   // zebra, walkOn, carOn: 횡단보도 진입부 점자블록 (tactile.js)
-  const res = { group, crossings, signals, diamonds, stalls, gapCells: gapFill.cells, fillets: filR, zebra, walkOn: (x, z) => walkC.any(x, z) || areaR.on(x, z), carOn: (x, z) => carC.any(x, z), tris: 0 };
+  // gapCells: 메운 칸 (landscape.js 가 관목을 피한다). 일꾼이 메움을 셈하면 gapsReady 가 풀릴 때 채운다 (world.js 가 나무 심기 전에 기다린다)
+  const res = { group, crossings, signals, diamonds, stalls, gapCells: gapFill ? gapFill.cells : null, gapsReady: Promise.resolve(), fillets: filR, zebra, walkOn: (x, z) => walkC.any(x, z) || areaR.on(x, z), carOn: (x, z) => carC.any(x, z), tris: 0 };
   const count = () => { res.tris = meshes.reduce((t, m) => t + (m.geometry.attributes.position?.count || 0), 0) / 3; };
   if (!W) { count(); res.ready = Promise.resolve(); return res; }
+  let gapsGot = null, gapsDone = null;
+  if (gapJob) res.gapsReady = new Promise((resolve) => { gapsDone = resolve; });
+  const gotGaps = (g, packed) => {
+    if (gapsGot) return; gapsGot = g; res.gapCells = g.cells; gapsDone();
+    if (revisit) revisit.put('fillGaps', () => packed || packGaps(g));
+  };
   // ready: 일꾼들이 쌓은 배열을 메시에 넣으면 풀린다 (world.js 가 첫 화면 전에 기다린다). 일꾼 셋이 나눠 쌓는다 (SPLIT).
   // 모듈을 다 부른 일꾼에게는 줄을 옮겨 보낸다 (복사 없이). 아직 못 떴으면 복사해 보내고 여기 남겨, 일꾼이 실패하면 남은 줄로 여기서 쌓는다
   const outs = [], T = terrain, base0 = { terrain: { x0: T.x0, z0: T.z0, step: T.step, nx: T.nx, nz: T.nz, w: T.w, d: T.d, h: T.h }, decks: deckAt?.state ? deckAt.state() : null };
   res.ready = Promise.all(W.map((Wk, k) => new Promise((resolve) => {
-    const ids = SPLIT[k], n = streams[k].n, S = streams[k].a, keep = Wk.ready ? null : S, arg = { H, H0, terrain, n };
+    const ids = SPLIT[k], n = streams[k].n, S = streams[k].a, keep = Wk.ready ? null : S, gap = gapJob && ids.includes(gapJob.id) ? gapJob : null;
+    const arg = { H, H0, terrain, n, after: gap && ((bs) => { if (!gapsGot) gotGaps(gapsFrom(gap)); gapDrapes(bs[gap.id], gapsGot, gap.look, gap.lift); }) };
     const finish = (arrs) => { ids.forEach((id, j) => { outs[id] = arrs[j]; }); resolve(); };
     const local = (why, L) => { console.warn('길 깔기 일꾼 실패, 화면 쪽에서 쌓는다:', why); finish(replayHere(L, ids, arg)); };
     Wk.onmessage = (e) => {
       if (e.data.ready) return;
+      if (e.data.gaps) { gotGaps(unpackGaps(e.data.gaps), e.data.gaps); return; }
       Wk.terminate();
       if (e.data.error) local(e.data.error, new Float64Array(e.data.stream)); else finish(e.data.out);
     };
     Wk.onerror = (e) => { e.preventDefault?.(); Wk.terminate(); local(e.message || 'worker error', keep); }; // 줄을 보낸 뒤 못 떴다 (보내기 전 실패는 startWorker 가 거른다)
-    const msg = { ...base0, stream: S.buffer, n, ids };
+    const msg = { ...base0, stream: S.buffer, n, ids, gap }; // gap: 격자는 복사해 보낸다 (일꾼이 실패하면 여기서 셈)
     if (Wk.ready) Wk.postMessage(msg, [S.buffer]); else Wk.postMessage(msg);
   }))).then(() => { meshes.forEach((m, i) => { if (outs[i]) m.geometry = geometryOf(outs[i]); }); count(); });
   return res;
 }
 
 // 일꾼이 실패했을 때 남은 줄로 여기서 쌓는다 (줄이 없으면 그 길은 비운다: 불러오기가 멈추지 않게)
-function replayHere(L, ids, { H, H0, terrain, n }) {
+function replayHere(L, ids, { H, H0, terrain, n, after }) {
   if (!L) { console.error('길 줄이 없어 그 층을 못 깐다:', ids); return ids.map(() => null); }
   const bs = [0, 1, 2, 3].map((id) => (ids.includes(id) ? new Builder(H, terrain) : null));
   replayDrape(L.subarray(0, n), bs, [H, H0]);
+  if (after) after(bs); // 틈 메우기 (면 쌓기 맨 끝)
   return ids.map((id) => bs[id].arrays());
 }
 
@@ -1400,21 +1418,9 @@ function startWorker() {
 // 양쪽이 모두 포장에 막히고 그 사이가 1.6m 이하이면 메운다. 메우는 색은 차도가 아닌 쪽 (건물 둘레 > 광장 > 인도 > 주차장).
 // 차도 둘 사이는 0.75m 이하만 아스팔트로 (더 넓으면 일부러 둔 중앙 녹지). 꽃밭, 물, 잔디 단(keepOut) 은 건드리지 않는다.
 // 포장 쪽으로 한 칸 더 깔아 칸 가장자리에 남는 잔디도 덮는다 (포장 밑이라 보이지 않는다).
-// 틈 메우기 결과를 숫자 배열로 담고 (rects: 5개씩, cells: 2개씩, tris: 꼭짓점 셋 + 종류 7개씩) 그대로 되살린다
-function packGaps({ rects, cells, tris }) {
-  const r = new Float64Array(rects.length * 5), t = new Float64Array(tris.length / 2 * 7);
-  rects.forEach((q, i) => r.set(q, i * 5));
-  for (let i = 0, o = 0; i < tris.length; i += 2, o += 7) { const [a, b, c] = tris[i]; t.set([a[0], a[1], b[0], b[1], c[0], c[1], tris[i + 1]], o); }
-  return { r, c: Float64Array.from(cells), t };
-}
-function unpackGaps({ r, c, t }) {
-  const rects = [], tris = [];
-  for (let o = 0; o < r.length; o += 5) rects.push([r[o], r[o + 1], r[o + 2], r[o + 3], r[o + 4]]);
-  for (let o = 0; o < t.length; o += 7) tris.push([[t[o], t[o + 1]], [t[o + 2], t[o + 3]], [t[o + 4], t[o + 5]]], t[o + 6]);
-  return { rects, cells: Array.from(c), tris };
-}
-function fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands, fillets, entrances, keepOut, inCampus }) {
-  const R = 0.25, MAXW = 1.6, KEEP = 15, FIELD = 9; // FIELD: 운동장, 코트 (옆 틈은 메우되 그 색으로는 칠하지 않는다)
+// 틈 메우기 1) 격자 칠하기 (화면 쪽: 길·건물 자료와 함수를 쓴다). 2) 메움 셈은 gapfill.js gapsFrom (일꾼에서도 돈다)
+function gapRaster(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curbW, lots, islands, fillets, entrances, keepOut, inCampus }) {
+  const R = GAP_R, KEEP = GAP_KEEP, FIELD = GAP_FIELD; // FIELD: 운동장, 코트 (옆 틈은 메우되 그 색으로는 칠하지 않는다)
   let bx0 = 1e9, bx1 = -1e9, bz0 = 1e9, bz1 = -1e9;
   for (const [x, z] of data.campus) { bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x); bz0 = Math.min(bz0, z); bz1 = Math.max(bz1, z); }
   bx0 -= 4; bz0 -= 4; bx1 += 4; bz1 += 4;
@@ -1482,102 +1488,7 @@ function fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curb
     xs.sort((a, b) => a - b);
     for (let i = 0, n = 0; i < NX; i++) { const x = cx(i); while (n < xs.length && xs[n] < x) n++; if (!(n & 1)) T[j * NX + i] = KEEP; }
   }
-  const hard = (v) => v > 0 && v < KEEP;
-  const lim = Math.round(MAXW / R), F = new Uint8Array(NX * NZ);
-  const pref = [K.apron, K.slab, K.white, K.brick, K.walk, K.lot, K.island];
-  // 네 방향마다 잔디 칸이 이어진 토막을 찾는다. 격자를 행 차례로 한 번 훑어, 칸마다 네 방향 각각 토막 첫 칸(그 방향 바로 앞 칸이
-  // 잔디가 아닌 칸)이면 앞으로 L + 1 칸까지 걸어 본다. 토막은 한 방향 안에서 겹치지 않는다. 방향 차례(앞 방향 메움이 이긴다)는
-  // 칸에 방향 번호를 위 4비트로 같이 적어 지킨다 (메움 값은 8 이하): 번호가 더 작은 방향만 덮어쓰고, 다 훑은 뒤 번호를 지운다.
-  // 예전엔 방향마다 격자 전체를 따로 훑었다 (결과 같음). 격자 밖 앞 칸은 KEEP 로 친다
-  {
-    const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]].map(([di, dj], d) => ({ di, dj, d, L: di && dj ? Math.floor(lim / Math.SQRT2) : lim, diag: di && dj ? Math.SQRT2 : 1, dq: dj * NX + di }));
-    for (let j = 0; j < NZ; j++) {
-      for (let i = 0, q = j * NX; i < NX; i++, q++) {
-        if (T[q]) continue;
-        for (const { di, dj, d, L, diag, dq } of DIRS) {
-          const pi = i - di, pj = j - dj, prev = pj >= 0 && pj < NZ && pi >= 0 && pi < NX ? T[q - dq] : KEEP;
-          if (!prev) continue; // 토막 가운데
-          if (!hard(prev)) continue; // 앞이 KEEP·운동장이면 이 토막은 안 메운다
-          let run = 1, ii = i + di, jj = j + dj, v = 0;
-          while (ii >= 0 && jj >= 0 && ii < NX && jj < NZ) { v = T[jj * NX + ii]; if (v) break; if (++run > L) break; ii += di; jj += dj; }
-          if (!v || run > L || !hard(v)) continue;
-          let f = 0;
-          if (prev === K.car && v === K.car) f = run * R * diag <= 0.75 ? K.car : 0;
-          else f = pref.find((p) => p === prev || p === v);
-          if (!f) continue;
-          const tag = f | (d << 4);
-          for (let k = 0, qq = q; k < run; k++, qq += dq) { const o = F[qq]; if (!o || o >> 4 > d) F[qq] = tag; }
-        }
-      }
-    }
-    for (let q = 0; q < F.length; q++) F[q] &= 15;
-  }
-  // 쐐기 끝 톱니 없애기: 네 방향으로만 재면 비스듬한 쐐기(ㄱ자 갈림 안쪽, 비스듬히 만나는 보도 사이)에서 메움 끝이 줄마다 달라
-  // 0.5 ~ 1m 계단(톱니)이 된다. 지름 MAXW 원이 통째로 들어가는 잔디(꽃밭 · 물 · 캠퍼스 밖도 원이 들어갈 수 있는 곳으로 친다)는
-  // 메우지 않고, 원이 안 들어가는 얇은 잔디는 이웃 메움 색으로 이어 메운다 (4칸 = 1m 까지). 메움 끝이 원호가 된다.
-  // 거리는 5-7 챔퍼 (한 칸 5, 대각 7)
-  const F0 = F.slice(); // 네 방향 메움 (조경이 나무를 두지 않는 칸은 이것도 그대로 둔다: 이 다듬기로 나무 자리가 바뀌지 않게)
-  {
-    const N = NX * NZ, INF = 60000, D = new Uint16Array(N), RR = Math.round((MAXW / 2 / R) * 5);
-    const chamfer = () => {
-      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-        const q = j * NX + i; let v = D[q]; if (!v) continue;
-        if (i > 0) v = Math.min(v, D[q - 1] + 5);
-        if (j > 0) { v = Math.min(v, D[q - NX] + 5); if (i > 0) v = Math.min(v, D[q - NX - 1] + 7); if (i + 1 < NX) v = Math.min(v, D[q - NX + 1] + 7); }
-        D[q] = Math.min(v, INF);
-      }
-      for (let j = NZ - 1; j >= 0; j--) for (let i = NX - 1; i >= 0; i--) {
-        const q = j * NX + i; let v = D[q]; if (!v) continue;
-        if (i + 1 < NX) v = Math.min(v, D[q + 1] + 5);
-        if (j + 1 < NZ) { v = Math.min(v, D[q + NX] + 5); if (i + 1 < NX) v = Math.min(v, D[q + NX + 1] + 7); if (i > 0) v = Math.min(v, D[q + NX - 1] + 7); }
-        D[q] = Math.min(v, INF);
-      }
-    };
-    for (let q = 0; q < N; q++) D[q] = hard(T[q]) ? 0 : INF; // 포장에서 떨어진 거리
-    chamfer();
-    for (let q = 0; q < N; q++) D[q] = D[q] > RR ? 0 : INF;  // 원 가운데가 될 수 있는 칸에서 떨어진 거리
-    chamfer();
-    const thin = (q) => !T[q] && D[q] > RR; // 어떤 원에도 들지 않는 잔디
-    let left = [];
-    for (let q = NX; q < N - NX; q++) {
-      if (!thin(q)) { F[q] = 0; continue; }
-      if (!F[q]) left.push(q);
-    }
-    for (let it = 0; it < 4 && left.length; it++) {
-      const add = [], rest = [];
-      for (const q of left) { const v = F[q - 1] || F[q + 1] || F[q - NX] || F[q + NX]; if (v) add.push(q, v); else rest.push(q); }
-      if (!add.length) break;
-      for (let k = 0; k < add.length; k += 2) F[add[k]] = add[k + 1];
-      left = rest;
-    }
-  }
-  // 포장 쪽으로 한 칸 더
-  const G = F.slice();
-  for (let j = 1; j < NZ - 1; j++) for (let i = 1; i < NX - 1; i++) {
-    const v = F[j * NX + i]; if (!v) continue;
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const q = (j + dj) * NX + i + di; if (!G[q] && hard(T[q])) G[q] = v; }
-  }
-  // 줄마다 같은 종류가 이어지는 칸을 한 직사각형으로
-  const rects = [], cells = [];
-  for (let j = 0; j < NZ; j++) {
-    for (let i = 0; i < NX;) {
-      const v = G[j * NX + i]; if (!v) { i++; continue; }
-      let e = i; while (e + 1 < NX && G[j * NX + e + 1] === v) e++;
-      rects.push([bx0 + i * R, bz0 + j * R, bx0 + (e + 1) * R, bz0 + (j + 1) * R, v]);
-      i = e + 1;
-    }
-  }
-  for (let q = 0; q < NX * NZ; q++) if (F[q] || F0[q]) cells.push(cx(q % NX), cz(Math.floor(q / NX)));
-  // 메움 가장자리 계단을 비스듬히: 잔디 칸의 이웃 두 칸(가로 하나, 세로 하나)이 같은 메움이면 그 모서리 쪽 반 칸(세모)도 깐다
-  const tris = [];
-  for (let j = 1; j < NZ - 1; j++) for (let i = 1; i < NX - 1; i++) {
-    const q = j * NX + i; if (G[q] || T[q]) continue;
-    const l = G[q - 1], r = G[q + 1], u = G[q - NX], d = G[q + NX];
-    const x0 = bx0 + i * R, z0 = bz0 + j * R, x1 = x0 + R, z1 = z0 + R;
-    if (l && l === u) tris.push([[x0, z0], [x1, z0], [x0, z1]], l);
-    if (r && r === u) tris.push([[x0, z0], [x1, z0], [x1, z1]], r);
-    if (l && l === d) tris.push([[x0, z0], [x1, z1], [x0, z1]], l);
-    if (r && r === d) tris.push([[x1, z0], [x1, z1], [x0, z1]], r);
-  }
-  return { rects, cells, tris };
+  return { T, NX, NZ, bx0, bz0 };
 }
+// 틈 메우기 한 번에 (일꾼 없이): 격자 칠하기 + 메움 셈 (gapfill.js)
+function fillGaps(data, args) { return gapsFrom({ ...gapRaster(data, args), K: args.K }); }
