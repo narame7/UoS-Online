@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { roadW } from './landscape.js';
 import { laneMarks, stopSpans, laneOffset } from './lanes.js';
 import { groupSignals } from './signals.js';
+import { meshHeight, subtractConvex, Builder, DrapeRec, newDrapeStream, replayDrape, geometryOf, pathHeights } from './drape.js';
+export { meshHeight, Builder };
 
 function rng(seed) {
   let s = (seed >>> 0) || 1;
@@ -29,18 +31,6 @@ function polyEdgeDist(x, z, P) {
     m = Math.min(m, Math.hypot(x - ax - ex * t, z - az - ez * t));
   }
   return m;
-}
-
-// 지형 메시와 똑같이 삼각형으로 높이를 구한다 (격자 칸을 b-c 대각선으로 나눈 메시)
-export function meshHeight(terrain) {
-  const { x0, z0, step, nx, nz, h } = terrain;
-  return (x, z) => {
-    let fx = (x - x0) / step, fz = (z - z0) / step;
-    fx = Math.min(Math.max(fx, 0), nx - 1.0001); fz = Math.min(Math.max(fz, 0), nz - 1.0001);
-    const i = fx | 0, j = fz | 0, ax = fx - i, az = fz - j;
-    const a = h[j * nx + i], b = h[j * nx + i + 1], c = h[(j + 1) * nx + i], d = h[(j + 1) * nx + i + 1];
-    return ax + az <= 1 ? a + (b - a) * ax + (c - a) * az : d + (c - d) * (1 - ax) + (b - d) * (1 - az);
-  };
 }
 
 // 바닥 무늬 (1.2m 한 장, 240px): 빨강 = 벽돌 블록 헤링본(20x10cm), 초록 = 화강석 판석(60x30cm), 파랑 = 아스팔트 알갱이
@@ -205,221 +195,6 @@ function resample(pts, step) {
     p.dx = dx; p.dz = dz; p.nx = -dz * m; p.nz = dx * m;
   }
   return out;
-}
-
-// 볼록 다각형 p 에서 볼록 다각형 h 를 뺀 조각들 (볼록 다각형 목록)
-function subtractConvex(p, h) {
-  let cx = 0, cz = 0;
-  for (const [x, z] of h) { cx += x; cz += z; }
-  cx /= h.length; cz /= h.length;
-  const out = [];
-  let rem = p;
-  for (let i = 0; i < h.length && rem.length >= 3; i++) {
-    const a = h[i], b = h[(i + 1) % h.length];
-    const side = (q) => (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
-    const sc = side([cx, cz]) >= 0 ? 1 : -1; // 안쪽 부호
-    const cut = (poly, keepIn) => {
-      const o = [];
-      for (let j = 0; j < poly.length; j++) {
-        const u = poly[j], v = poly[(j + 1) % poly.length], su = side(u) * sc, sv = side(v) * sc;
-        const iu = keepIn ? su >= 0 : su < 0, iv = keepIn ? sv >= 0 : sv < 0;
-        if (iu) o.push(u);
-        if (iu !== iv) { const t = su / (su - sv); o.push([u[0] + (v[0] - u[0]) * t, u[1] + (v[1] - u[1]) * t]); }
-      }
-      return o;
-    };
-    const outside = cut(rem, false);
-    if (outside.length >= 3) out.push(outside);
-    rem = cut(rem, true);
-  }
-  return out;
-}
-
-// 늘어나는 Float32 배열: 길 정점이 백만 개를 넘어 보통 배열(숫자 하나 8바이트, 늘릴 때마다 복사)로 쌓으면
-// 불러오는 동안 메모리가 순간 1GB 가까이 올라가 아이폰 사파리가 탭을 다시 띄웠다. push(x, y, z) 와 length 만 쓴다
-class F32 {
-  constructor() { this.a = new Float32Array(1 << 12); this.length = 0; }
-  push(x, y, z) {
-    if (this.length + 3 > this.a.length) { const b = new Float32Array(this.a.length * 2); b.set(this.a); this.a = b; }
-    const a = this.a, n = this.length;
-    a[n] = x; a[n + 1] = y; a[n + 2] = z; this.length = n + 3;
-  }
-  take() { const r = this.a.slice(0, this.length); this.a = new Float32Array(0); return r; } // 다 쓴 뒤 한 번: 딱 맞는 배열을 주고 속 배열은 놓는다
-}
-
-export class Builder {
-  constructor(H, terrain) {
-    this.H = H; this.pos = new F32(); this.nor = new F32(); this.col = new F32(); this.pat = new F32(); this.e = 2.0;
-    this.G = { x0: terrain.x0, z0: terrain.z0, step: terrain.step, nx: terrain.nx, nz: terrain.nz };
-    // 지형 밖으로 나간 길은 깔지 않는다 (허공에 뜬다)
-    const m = 1;
-    this.inB = (x, z) => x > terrain.x0 + m && x < terrain.x0 + terrain.w - m && z > terrain.z0 + m && z < terrain.z0 + terrain.d - m;
-  }
-  // 꼭짓점마다 부르니 새 Vector3 를 만들지 않고 한 개를 다시 쓴다 (값은 Vector3.normalize 와 같은 셈: 길이로 나누기 = 1/길이 곱하기)
-  // 최근 8 꼭짓점 기억: 이웃 세모·띠 조각이 같은 꼭짓점을 거듭 물어 높이를 네 번씩 다시 쟀다 (값은 같다. H 가 바뀌면 비운다: 판 밑 길은 road.H = H0)
-  normalAt(x, z) {
-    const H = this.H, e = this.e, n = this._n || (this._n = { x: 0, y: 0, z: 0 });
-    let C = this._nc;
-    if (!C || this._nH !== H) { C = this._nc || (this._nc = new Float64Array(40)); C.fill(NaN); this._nH = H; this._nw = 0; }
-    for (let i = 0; i < 40; i += 5) if (C[i] === x && C[i + 1] === z) { n.x = C[i + 2]; n.y = C[i + 3]; n.z = C[i + 4]; return n; }
-    const nx = H(x - e, z) - H(x + e, z), ny = 2 * e, nz = H(x, z - e) - H(x, z + e), k = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
-    n.x = nx * k; n.y = ny * k; n.z = nz * k;
-    const w = this._nw; C[w] = x; C[w + 1] = z; C[w + 2] = n.x; C[w + 3] = n.y; C[w + 4] = n.z; this._nw = (w + 5) % 40;
-    return n;
-  }
-  vert(x, y, z, n, c, p) {
-    this.pos.push(x, y, z); this.nor.push(n.x, n.y, n.z); this.col.push(c.r, c.g, c.b); this.pat.push(p[0], p[1], p[2]);
-  }
-  // 띠: samples 를 따라 옆 방향 o0~o1 사이를 덮는다 (지형 굴곡은 drape 가 따른다)
-  // o0, o1: 옆 거리 (+ 는 진행 방향 오른쪽). 점마다 다르면 함수 (p) => 거리
-  strip(S, o0, o1, lift, color, pat, keep) {
-    const f0 = typeof o0 === 'function' ? o0 : () => o0, f1 = typeof o1 === 'function' ? o1 : () => o1;
-    for (let k = 0; k < S.length - 1; k++) {
-      const a = S[k], b = S[k + 1];
-      if (keep && !keep(a, b)) continue;
-      this.drape([[a, f0(a)], [b, f0(b)], [b, f1(b)], [a, f1(a)]].map(([p, t]) => [p.x + p.nx * t, p.z + p.nz * t]), lift, color, pat);
-    }
-  }
-  // 지형에 붙여 까는 볼록 다각형 ([x, z] 들, 지형 위 lift m). 지형 삼각형 경계에서 잘라 조각마다 지형과 나란히 둔다.
-  // 그냥 꼭짓점만 지형에 맞추면 가운데가 지형 굴곡보다 떠오르거나 파묻혀, 땅이 비치거나 다른 겹과 높이가 엇갈린다
-  inHole(x, z) {
-    return this.holes.some((h) => {
-      if (x < h.minx || x > h.maxx || z < h.minz || z > h.maxz) return false;
-      let sgn = 0;
-      for (let i = 0; i < h.pts.length; i++) {
-        const a = h.pts[i], b = h.pts[(i + 1) % h.pts.length], c = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
-        if (c !== 0) { if (sgn && Math.sign(c) !== sgn) return false; sgn = Math.sign(c); }
-      }
-      return true;
-    });
-  }
-  drape(Q, lift, color, pat) {
-    if (this.holes?.length) {
-      let minx = Infinity, maxx = -Infinity, minz = Infinity, maxz = -Infinity;
-      for (const [x, z] of Q) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
-      let pieces = null;
-      for (const h of this.holes) {
-        if (h.minx > maxx || h.maxx < minx || h.minz > maxz || h.maxz < minz) continue;
-        pieces = (pieces || [Q]).flatMap((pc) => subtractConvex(pc, h.pts));
-      }
-      if (pieces) { for (const pc of pieces) for (let i = 1; i + 1 < pc.length; i++) this.drapeTri([pc[0], pc[i], pc[i + 1]], lift, color, pat); return; }
-    }
-    for (let i = 1; i + 1 < Q.length; i++) this.drapeTri([Q[0], Q[i], Q[i + 1]], lift, color, pat);
-  }
-  drapeTri(T, lift, color, pat) {
-    const [A0, B0, C0] = T;
-    if (!this.inB(A0[0], A0[1]) || !this.inB(B0[0], B0[1]) || !this.inB(C0[0], C0[1])) return;
-    const { x0, z0, step } = this.G, H = this.H;
-    // 지형 삼각형 하나 안이면 그대로 (지형이 평면이라 정확하다). 칸 i, j 와 반쪽을 수 하나로 (거의 모든 세모가 여기서 끝나 배열·글자를 만들지 않는다)
-    const cell = (fx, fz) => { const i = Math.floor(fx), j = Math.floor(fz); return (i * 65536 + j) * 2 + (fx - i + fz - j > 1 ? 1 : 0); };
-    const c0 = cell((A0[0] - x0) / step, (A0[1] - z0) / step);
-    if (cell((B0[0] - x0) / step, (B0[1] - z0) / step) === c0 && cell((C0[0] - x0) / step, (C0[1] - z0) / step) === c0) {
-      return this.tri([[A0[0], H(A0[0], A0[1]) + lift, A0[1]], [B0[0], H(B0[0], B0[1]) + lift, B0[1]], [C0[0], H(C0[0], C0[1]) + lift, C0[1]]], color, pat);
-    }
-    const g = T.map(([x, z]) => [(x - x0) / step, (z - z0) / step]);
-    const Y = T.map(([x, z]) => H(x, z) + lift);
-    const emit = (P) => this.tri(P.map(([x, z], k) => [x, Y[k] ?? H(x, z) + lift, z]), color, pat);
-    // 지형 칸, 대각선(b-c)으로 잘라 조각을 모은다
-    const clip = (poly, f) => {
-      const out = [];
-      for (let k = 0; k < poly.length; k++) {
-        const a = poly[k], b = poly[(k + 1) % poly.length], fa = f(a), fb = f(b);
-        if (fa >= 0) out.push(a);
-        if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-      }
-      return out;
-    };
-    const pieces = [];
-    const i0 = Math.floor(Math.min(g[0][0], g[1][0], g[2][0])), i1 = Math.floor(Math.max(g[0][0], g[1][0], g[2][0]));
-    const j0 = Math.floor(Math.min(g[0][1], g[1][1], g[2][1])), j1 = Math.floor(Math.max(g[0][1], g[1][1], g[2][1]));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      let q = clip(g, (p) => p[0] - i); if (q.length < 3) continue;
-      q = clip(q, (p) => i + 1 - p[0]); if (q.length < 3) continue;
-      q = clip(q, (p) => p[1] - j); if (q.length < 3) continue;
-      q = clip(q, (p) => j + 1 - p[1]); if (q.length < 3) continue;
-      for (const sd of [1, -1]) {
-        const h = clip(q, (p) => sd * (1 - (p[0] - i) - (p[1] - j)));
-        if (h.length >= 3) pieces.push(h.map(([fx, fz]) => [x0 + fx * step, z0 + fz * step]));
-      }
-    }
-    // 조각 꼭짓점이 원래 삼각형 면에서 1mm 안이면 자를 필요가 없다
-    const [A, B, C] = T, den = (B[1] - C[1]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[1] - C[1]);
-    let flat = Math.abs(den) > 1e-9;
-    for (const pc of pieces) for (const [x, z] of pc) {
-      if (!flat) break;
-      const l1 = ((B[1] - C[1]) * (x - C[0]) + (C[0] - B[0]) * (z - C[1])) / den, l2 = ((C[1] - A[1]) * (x - C[0]) + (A[0] - C[0]) * (z - C[1])) / den;
-      if (Math.abs(l1 * Y[0] + l2 * Y[1] + (1 - l1 - l2) * Y[2] - H(x, z) - lift) > 0.001) flat = false;
-    }
-    if (flat) return emit(T);
-    for (const pc of pieces) for (let k = 1; k + 1 < pc.length; k++) {
-      const P = [pc[0], pc[k], pc[k + 1]];
-      if (Math.abs((P[1][0] - P[0][0]) * (P[2][1] - P[0][1]) - (P[1][1] - P[0][1]) * (P[2][0] - P[0][0])) < 1e-6) continue; // 쪼가리
-      this.tri(P.map(([x, z]) => [x, H(x, z) + lift, z]), color, pat);
-    }
-  }
-  quad(P, color, pat, normal) {
-    if (!P.every((p) => this.inB(p[0], p[2]))) return;
-    // 윗면이 위를 보게 감는다
-    const ux = P[1][0] - P[0][0], uz = P[1][2] - P[0][2], vx = P[3][0] - P[0][0], vz = P[3][2] - P[0][2];
-    const up = uz * vx - ux * vz > 0;
-    const order = up ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
-    for (const i of order) { const p = P[i]; this.vert(p[0], p[1], p[2], normal || this.normalAt(p[0], p[2]), color, pat); }
-  }
-  // 세운 면 (경계석 옆면, 계단 챌판): 양면. 법선은 모양에서 구한다
-  wall(A, B, y0a, y1a, y0b, y1b, color) {
-    if (!this.inB(A[0], A[1]) || !this.inB(B[0], B[1])) return;
-    if (this.holes?.length && this.inHole((A[0] + B[0]) / 2, (A[1] + B[1]) / 2)) return; // 경사로 구멍 안 경계석
-    const ex = B[0] - A[0], ez = B[1] - A[1], L = Math.hypot(ex, ez) || 1;
-    const n = new THREE.Vector3(-ez / L, 0, ex / L), m = n.clone().negate();
-    const P = [[A[0], y0a, A[1]], [B[0], y0b, B[1]], [B[0], y1b, B[1]], [A[0], y1a, A[1]]];
-    for (const i of [0, 1, 2, 0, 2, 3]) this.vert(P[i][0], P[i][1], P[i][2], n, color, [0, 0, 0]);
-    for (const i of [0, 2, 1, 0, 3, 2]) this.vert(P[i][0], P[i][1], P[i][2], m, color, [0, 0, 0]);
-  }
-  tri(P, color, pat) {
-    if (!P.every((p) => this.inB(p[0], p[2]))) return;
-    const ux = P[1][0] - P[0][0], uz = P[1][2] - P[0][2], vx = P[2][0] - P[0][0], vz = P[2][2] - P[0][2];
-    const order = uz * vx - ux * vz > 0 ? [0, 1, 2] : [0, 2, 1];
-    for (const i of order) { const p = P[i]; this.vert(p[0], p[1], p[2], this.normalAt(p[0], p[2]), color, pat); }
-  }
-  // 면(광장, 앞마당): 2.5m 칸으로 잘라 지형을 따라 깐다
-  // holes: 빼낼 볼록 다각형 목록 (예: 주차장 삼각형). 그 안은 깔지 않는다 (같은 높이 다른 면과 겹치지 않게)
-  polygon(pts, lift, color, pat, cell = 2.5, holes = null) {
-    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
-    for (const [x, z] of pts) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
-    const clip = (poly, axis, v, keepLess) => {
-      const out = [];
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i], b = poly[(i + 1) % poly.length];
-        const ia = keepLess ? a[axis] <= v : a[axis] >= v, ib = keepLess ? b[axis] <= v : b[axis] >= v;
-        if (ia) out.push(a);
-        if (ia !== ib) { const t = (v - a[axis]) / (b[axis] - a[axis]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
-      }
-      return out;
-    };
-    for (let x = Math.floor(minx / cell) * cell; x < maxx; x += cell) for (let z = Math.floor(minz / cell) * cell; z < maxz; z += cell) {
-      let q = clip(pts, 0, x, false); if (q.length < 3) continue;
-      q = clip(q, 0, x + cell, true); if (q.length < 3) continue;
-      q = clip(q, 1, z, false); if (q.length < 3) continue;
-      q = clip(q, 1, z + cell, true); if (q.length < 3) continue;
-      let tris;
-      try { tris = THREE.ShapeUtils.triangulateShape(q.map(([a, b]) => new THREE.Vector2(a, b)), []); } catch (e) { continue; }
-      const hs = [...(holes || []), ...(this.holes || [])].filter((h) => h.maxx > x && h.minx < x + cell && h.maxz > z && h.minz < z + cell); // this.holes: 경사로 구멍, 길을 빼는 올린 마당 (levels.js cutPaths)
-      for (const t of tris) {
-        let pieces = [t.map((i) => q[i])];
-        for (const h of hs) pieces = pieces.flatMap((pc) => subtractConvex(pc, h.pts));
-        for (const pc of pieces) for (let k = 1; k + 1 < pc.length; k++) this.drapeTri([pc[0], pc[k], pc[k + 1]], lift, color, pat);
-      }
-    }
-  }
-  geometry() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos.take(), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.take(), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col.take(), 3));
-    g.setAttribute('pat', new THREE.BufferAttribute(this.pat.take(), 3));
-    g.computeBoundingSphere();
-    return g;
-  }
 }
 
 export function pavedMaterial(paver, detail, opts, offset, snowU) {
@@ -615,8 +390,10 @@ function straighten(P, closed, deg = 12, tol = 0.8) {
 }
 
 export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU, isBlocked, entrances = [], keepOut = [], holes = [], deckAt = null }) {
-  const H0 = meshHeight(terrain), DB = deckAt && deckAt.box; // 차도 다리 판 위는 판 높이 (decks.js). DB: 모든 판을 두른 네모 (밖이면 판을 묻지 않는다)
-  const H = !deckAt ? H0 : DB ? (x, z) => (x < DB[0] || x > DB[1] || z < DB[2] || z > DB[3] ? H0(x, z) : deckAt(x, z) ?? H0(x, z)) : (x, z) => deckAt(x, z) ?? H0(x, z);
+  const { H, H0 } = pathHeights(terrain, deckAt); // 차도 다리 판 위는 판 높이 (decks.js), 판을 두른 네모 밖은 땅 높이
+  // 길 깔기 일꾼: 세모 쌓기(지형에 붙여 자르기, 높이·법선 재기)가 이 함수 시간의 절반 넘게 걸려, 여기서는 부름만 적고(DrapeRec) 일꾼이 쌓는다.
+  // 그동안 화면 쪽은 나머지 세상을 짓는다. 일꾼을 못 쓰면(오래된 브라우저) 예전처럼 여기서 바로 쌓는다
+  const W = startWorker();
   const step = opts.low ? 2.5 : 1.5;
   // under: 차도 다리 판 밑을 지나는 길 (world.js ROAD_FIX). 판 위 높이(H)가 아니라 땅 높이(H0)로 깔고, 판 밑 토막은 차도 덮개(carC)에서 빼
   // 판 위 보도·차선이 이 길에 막혀 끊기지 않게 한다 (청량리역 고가 밑 남북 service 길이 판 위에 아스팔트 띠로 올라와 남쪽 붉은 보도를 끊었다)
@@ -628,7 +405,8 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     return runs;
   };
   // 층: 면(광장, 주차장) < 보도 < 차도 < 선. 겹치면 위층이 이긴다
-  const base = new Builder(H, terrain), ground = new Builder(H, terrain), road = new Builder(H, terrain), lines = new Builder(H, terrain);
+  const stream = W && newDrapeStream();
+  const [base, ground, road, lines] = [0, 1, 2, 3].map((i) => (W ? new DrapeRec(stream, i, [H, H0]) : new Builder(H, terrain)));
   // 지형을 그리지 않는 구멍(지하 주차장 경사로)에는 아무것도 깔지 않는다 (경사로 바닥은 garage.js 가 깐다)
   const HB = holes.map((pts) => ({ pts, minx: Math.min(...pts.map((p) => p[0])), maxx: Math.max(...pts.map((p) => p[0])), minz: Math.min(...pts.map((p) => p[1])), maxz: Math.max(...pts.map((p) => p[1])) }));
   for (const b of [base, ground, road, lines]) b.holes = HB;
@@ -1556,13 +1334,61 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
 
   const group = new THREE.Group();
   const add = (B, offset, order, name) => {
-    const m = new THREE.Mesh(B.geometry(), pavedMaterial(paver, detail, opts, offset, snowU));
+    const m = new THREE.Mesh(W ? new THREE.BufferGeometry() : B.geometry(), pavedMaterial(paver, detail, opts, offset, snowU)); // 일꾼: 세모는 다 쌓이면 넣는다
     m.receiveShadow = opts.shadows; m.renderOrder = order; m.name = name;
     group.add(m);
+    return m;
   };
-  add(base, -1, 0, '면'); add(ground, -2, 0, '보도'); add(road, -3, 0, '차도'); add(lines, -5, 1, '선');
+  const meshes = [add(base, -1, 0, '면'), add(ground, -2, 0, '보도'), add(road, -3, 0, '차도'), add(lines, -5, 1, '선')];
   // zebra, walkOn, carOn: 횡단보도 진입부 점자블록 (tactile.js)
-  return { group, crossings, signals, diamonds, stalls, gapCells: gapFill.cells, fillets: filR, zebra, walkOn: (x, z) => walkC.any(x, z) || areaR.on(x, z), carOn: (x, z) => carC.any(x, z), tris: (ground.pos.length + road.pos.length + lines.pos.length + base.pos.length) / 9 };
+  const res = { group, crossings, signals, diamonds, stalls, gapCells: gapFill.cells, fillets: filR, zebra, walkOn: (x, z) => walkC.any(x, z) || areaR.on(x, z), carOn: (x, z) => carC.any(x, z), tris: 0 };
+  const count = () => { res.tris = meshes.reduce((t, m) => t + (m.geometry.attributes.position?.count || 0), 0) / 3; };
+  if (!W) { count(); res.ready = Promise.resolve(); return res; }
+  // ready: 일꾼들이 쌓은 배열을 메시에 넣으면 풀린다 (world.js 가 첫 화면 전에 기다린다). 일꾼 둘이 나눠 쌓는다: 차도(세모 절반 남짓) / 면·보도·선.
+  // 모듈을 다 부른 일꾼에게는 줄을 옮겨 보낸다 (복사 없이). 아직 못 떴으면 복사해 보내고 여기 남겨, 일꾼이 실패하면 남은 줄로 여기서 쌓는다
+  const n = stream.n, A = stream.a, SPLIT = [[2], [0, 1, 3]], outs = [], arg = { H, H0, terrain, n };
+  const T = terrain, base0 = { terrain: { x0: T.x0, z0: T.z0, step: T.step, nx: T.nx, nz: T.nz, w: T.w, d: T.d, h: T.h }, decks: deckAt?.state ? deckAt.state() : null, n };
+  res.ready = Promise.all(W.map((Wk, k) => new Promise((resolve) => {
+    const ids = SPLIT[k], S = k === W.length - 1 ? A : A.slice(0, n), keep = Wk.ready ? null : S;
+    const finish = (arrs) => { ids.forEach((id, j) => { outs[id] = arrs[j]; }); resolve(); };
+    const local = (why, L) => { console.warn('길 깔기 일꾼 실패, 화면 쪽에서 쌓는다:', why); finish(replayHere(L, ids, arg)); };
+    Wk.onmessage = (e) => {
+      if (e.data.ready) return;
+      Wk.terminate();
+      if (e.data.error) local(e.data.error, new Float64Array(e.data.stream)); else finish(e.data.out);
+    };
+    Wk.onerror = (e) => { e.preventDefault?.(); Wk.terminate(); local(e.message || 'worker error', keep); }; // 줄을 보낸 뒤 못 떴다 (보내기 전 실패는 startWorker 가 거른다)
+    const msg = { ...base0, stream: S.buffer, ids };
+    if (Wk.ready) Wk.postMessage(msg, [S.buffer]); else Wk.postMessage(msg);
+  }))).then(() => { meshes.forEach((m, i) => { if (outs[i]) m.geometry = geometryOf(outs[i]); }); count(); });
+  return res;
+}
+
+// 일꾼이 실패했을 때 남은 줄로 여기서 쌓는다 (줄이 없으면 그 길은 비운다: 불러오기가 멈추지 않게)
+function replayHere(L, ids, { H, H0, terrain, n }) {
+  if (!L) { console.error('길 줄이 없어 그 층을 못 깐다:', ids); return ids.map(() => null); }
+  const bs = [0, 1, 2, 3].map((id) => (ids.includes(id) ? new Builder(H, terrain) : null));
+  replayDrape(L.subarray(0, n), bs, [H, H0]);
+  return ids.map((id) => bs[id].arrays());
+}
+
+// 일꾼은 이 모듈을 부를 때 미리 띄운다: 일꾼 모듈(three 포함)을 부르는 데 1.6초 걸렸고, 길 짓기 중에 띄우면 그 사이 화면 쪽이 바빠
+// 줄을 보낸 뒤 0.7초를 더 기다렸다. 두 번째 세상 짓기부터는 그때 새로 띄운다. 못 쓰면 null (일꾼 둘 중 하나라도 못 띄우면 일꾼 없이)
+function newWorker() {
+  if (typeof Worker === 'undefined' || globalThis.__noPathWorker) return null;
+  try {
+    const W = new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
+    W.ready = false; W.onmessage = (e) => { if (e.data.ready) W.ready = true; };
+    W.onerror = (e) => { e.preventDefault?.(); W.failed = true; }; // 못 떴다 (파일 없음, 모듈 일꾼을 모르는 브라우저): 길 짓기 전에 알면 일꾼 없이 짓는다
+    return W;
+  } catch (e) { return null; }
+}
+const newWorkers = () => { const L = [newWorker(), newWorker()]; if (L.every(Boolean)) return L; for (const W of L) W?.terminate(); return null; };
+let preWorkers = newWorkers();
+function startWorker() {
+  let L = preWorkers || newWorkers(); preWorkers = null;
+  if (L && L.some((W) => W.failed)) { for (const W of L) W.terminate(); L = null; }
+  return L;
 }
 
 // 포장 면 사이 얇은 잔디 띠 찾기 (0.25m 격자). 칸마다 바닥 종류를 칠하고, 잔디 칸에서 네 방향(가로, 세로, 두 대각)으로
