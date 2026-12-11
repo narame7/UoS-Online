@@ -99,8 +99,17 @@ export function planRails(data, terrain) {
     for (const [x, z] of b.pts) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
     return { pts: b.pts, minx, maxx, minz, maxz, station: b.kind === 'train_station' };
   });
-  // station: 선상역사(청량리역, 회기역)는 선로 위에 걸친 건물이라 그 밑 선로 띠도 고르게 편다
-  const inBuilding = (x, z, pad = 0, station = true) => blds.some((b) => (station || !b.station) && x > b.minx - pad && x < b.maxx + pad && z > b.minz - pad && z < b.maxz + pad && pointInPoly(x, z, b.pts));
+  // station: 선상역사(청량리역, 회기역)는 선로 위에 걸친 건물이라 그 밑 선로 띠도 고르게 편다.
+  // 점이 다각형 안이어야 참이라 그 점이 든 칸(16m)의 건물만 보면 된다 (안에 든 점은 늘 그 건물 bbox 안, bbox 가 걸친 칸마다 넣어 둔다).
+  // 예전엔 부를 때마다 건물 5천 채를 다 훑어, 선로 둘레 격자점마다 불러 불러오기 0.3초 남짓 들었다
+  const BC = 16, bkt = new Map(), cell = (i, j) => i * 65536 + j;
+  for (const b of blds) for (let i = Math.floor(b.minx / BC); i <= Math.floor(b.maxx / BC); i++) for (let j = Math.floor(b.minz / BC); j <= Math.floor(b.maxz / BC); j++) {
+    const k = cell(i, j); let L = bkt.get(k); if (!L) bkt.set(k, (L = [])); L.push(b);
+  }
+  const inBuilding = (x, z, pad = 0, station = true) => {
+    const L = bkt.get(cell(Math.floor(x / BC), Math.floor(z / BC)));
+    return !!L && L.some((b) => (station || !b.station) && x > b.minx - pad && x < b.maxx + pad && z > b.minz - pad && z < b.maxz + pad && pointInPoly(x, z, b.pts));
+  };
   // 점마다 엇갈리는 길이 덮는가 (길 폭 절반 + 1m 안, 길과 선로가 25도 넘게 엇갈림)
   const crossed = (x, z, tx, tz, pad = 1) => {
     for (const s of roads.near(x, z, 10)) {
@@ -266,6 +275,7 @@ export function buildRails(plan, data, terrain, opts) {
 
   // 승강장: 레일 윗면보다 높은 콘크리트 단, 가장자리 노란 점자 띠, 지붕(shelter)
   const plat = [], platSide = [], roofs = [], posts = [], yellow = [];
+  const stations = data.buildings.filter((b) => b.kind === 'train_station'); // 선상역사 (승강장 지붕을 그 밑에선 뺀다)
   for (const a0 of data.areas) {
     if (a0.t !== 'railway=platform') continue;
     for (const cut of cutByFootways(a0.pts, data.roads)) { // 보행로가 가로지르면 조각마다 (cutByFootways)
@@ -363,7 +373,7 @@ export function buildRails(plan, data, terrain, opts) {
     // 선상역사 밑은 지붕을 뺀다: 회기역은 역 건물(6m 평지붕)이 승강장 가운데를 덮는데, 승강장 지붕 판(승강장 위 3.6m)이 그보다
     // 높아 역 지붕 위로 파란 띠 둘이 떠 보였다 (항공사진엔 역 지붕만 보인다). 0.5m 마다 승강장 가로 단면 가운데가 역 건물 안인지 보고,
     // 밖인 토막(1m 넘는)만 지붕을 반평면 둘로 잘라 깐다. 역 건물에 안 걸친 승강장은 예전 그대로 한 장
-    const underSt = (x, z) => data.buildings.some((b) => b.kind === 'train_station' && pointInPoly(x, z, b.pts));
+    const underSt = (x, z) => stations.some((b) => pointInPoly(x, z, b.pts));
     const open = [];
     for (let u = u0, a = null; u <= u1 + 0.5; u += 0.5) {
       const m = u <= u1 ? mid(u) : null, out = m && !underSt(m[0], m[1]);
