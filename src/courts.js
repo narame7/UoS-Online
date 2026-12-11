@@ -143,7 +143,14 @@ export function buildCourts(data, terrain, opts) {
   // 차도 위인가 (차도 폭 + 40cm)
   const CAR_W = { service: 4.6, residential: 6.5, unclassified: 6, living_street: 5, tertiary: 10, secondary: 15, primary: 15, secondary_link: 8, tertiary_link: 8 };
   const cars = data.roads.filter((r) => !r.area && CAR_W[r.t] && r.pts.length > 1);
-  const onCar = (x, z) => cars.some((r) => {
+  // 차도마다 테두리 상자 (+h): 그 밖 점은 토막마다 보는 상자 검사도 다 걸러지니 길째 건너뛴다 (결과 같음, 처음 물을 때 한 번 잰다)
+  let carBB = null;
+  const onCar = (x, z) => (carBB ||= cars.map((r) => {
+    const h = (r.w || CAR_W[r.t]) / 2 + 0.4; let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const [px, pz] of r.pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); z0 = Math.min(z0, pz); z1 = Math.max(z1, pz); }
+    return [x0 - h, x1 + h, z0 - h, z1 + h];
+  })) && cars.some((r, k) => {
+    const B = carBB[k]; if (x < B[0] || x > B[1] || z < B[2] || z > B[3]) return false;
     const h = (r.w || CAR_W[r.t]) / 2 + 0.4;
     for (let i = 1; i < r.pts.length; i++) {
       const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i];
