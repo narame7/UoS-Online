@@ -50,19 +50,14 @@ const BRANCH_DECKS = [
 ];
 const RAIL_CLEAR = 7.0, RAMP = 0.06; // 철길 위 판 윗면은 땅에서 7m (전차선 밑 5.5m + 거더), 끝으로 6% 경사
 
-// 꺾은선 위 가장 가까운 점: s (호 길이, 처음과 끝 조각은 밖으로 늘여 잰다), t (진행 방향 오른쪽 +)
+// 꺾은선 위 가장 가까운 점: s (호 길이, 처음과 끝 조각은 밖으로 늘여 잰다), t (진행 방향 오른쪽 +).
+// 꺾은선마다 토막 셈(방향, 길이, 상자)을 한 번 해 두고 deckmath.js projectSeg 로 잰다 (같은 값: 길 깔기 일꾼이 쓰는 그 셈).
+// 판 위 인도 면 찾기가 지도의 인도 면 꼭짓점마다 판마다 불러 0.06초 남짓 들었다
+const SEGS = new WeakMap();
 function project(P, x, z) {
-  let best = null, acc = 0;
-  for (let i = 1; i < P.length; i++) {
-    const [ax, az] = P[i - 1], [bx, bz] = P[i], ex = bx - ax, ez = bz - az, L = Math.hypot(ex, ez);
-    if (L < 1e-6) continue;
-    const ux = ex / L, uz = ez / L, u = (x - ax) * ux + (z - az) * uz;
-    const lo = i === 1 ? -Infinity : 0, hi = i === P.length - 1 ? Infinity : L, uc = Math.max(lo, Math.min(hi, u));
-    const qx = ax + ux * uc, qz = az + uz * uc, d = Math.hypot(x - qx, z - qz);
-    if (!best || d < best.d) best = { d, s: acc + uc, t: (x - ax) * -uz + (z - az) * ux };
-    acc += L;
-  }
-  return best;
+  let G = SEGS.get(P);
+  if (!G || G.n !== P.length) { G = segsOf(P); SEGS.set(P, G); }
+  return projectSeg(G, x, z);
 }
 // 꺾은선 위 호 길이 s 의 점과 오른쪽 법선 (처음과 끝 밖은 늘여서)
 function pointAt(P, s) {
