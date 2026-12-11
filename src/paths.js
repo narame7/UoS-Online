@@ -1633,27 +1633,32 @@ function fillGaps(data, { roads, car, walkT, walkKind, K, widthOf, hasCurb, curb
   const hard = (v) => v > 0 && v < KEEP;
   const lim = Math.round(MAXW / R), F = new Uint8Array(NX * NZ);
   const pref = [K.apron, K.slab, K.white, K.brick, K.walk, K.lot, K.island];
-  // 네 방향마다 잔디 칸이 이어진 토막을 찾는다. 격자를 행 차례로 훑어 토막 첫 칸(그 방향 바로 앞 칸이 잔디가 아닌 칸)에서만
-  // 앞으로 L + 1 칸까지 걸어 본다 (예전엔 세로·대각 칸 줄을 줄 따라 끝까지 걸어 칸마다 다른 메모리 줄을 읽었다).
-  // 토막은 방향마다 겹치지 않고 방향 차례도 그대로라 메움 결과는 같다. 격자 밖 앞 칸은 KEEP 로 친다 (예전 줄 첫 prev)
-  for (const [di, dj] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
-    const L = di && dj ? Math.floor(lim / Math.SQRT2) : lim, diag = di && dj ? Math.SQRT2 : 1, dq = dj * NX + di;
+  // 네 방향마다 잔디 칸이 이어진 토막을 찾는다. 격자를 행 차례로 한 번 훑어, 칸마다 네 방향 각각 토막 첫 칸(그 방향 바로 앞 칸이
+  // 잔디가 아닌 칸)이면 앞으로 L + 1 칸까지 걸어 본다. 토막은 한 방향 안에서 겹치지 않는다. 방향 차례(앞 방향 메움이 이긴다)는
+  // 칸에 방향 번호를 위 4비트로 같이 적어 지킨다 (메움 값은 8 이하): 번호가 더 작은 방향만 덮어쓰고, 다 훑은 뒤 번호를 지운다.
+  // 예전엔 방향마다 격자 전체를 따로 훑었다 (결과 같음). 격자 밖 앞 칸은 KEEP 로 친다
+  {
+    const DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]].map(([di, dj], d) => ({ di, dj, d, L: di && dj ? Math.floor(lim / Math.SQRT2) : lim, diag: di && dj ? Math.SQRT2 : 1, dq: dj * NX + di }));
     for (let j = 0; j < NZ; j++) {
-      const pj = j - dj, pin = pj >= 0 && pj < NZ;
       for (let i = 0, q = j * NX; i < NX; i++, q++) {
         if (T[q]) continue;
-        const pi = i - di, prev = pin && pi >= 0 && pi < NX ? T[q - dq] : KEEP;
-        if (!prev) continue; // 토막 가운데
-        if (!hard(prev)) continue; // 앞이 KEEP·운동장이면 이 토막은 안 메운다
-        let run = 1, ii = i + di, jj = j + dj, v = 0;
-        while (ii >= 0 && jj >= 0 && ii < NX && jj < NZ) { v = T[jj * NX + ii]; if (v) break; if (++run > L) break; ii += di; jj += dj; }
-        if (!v || run > L || !hard(v)) continue;
-        let f = 0;
-        if (prev === K.car && v === K.car) f = run * R * diag <= 0.75 ? K.car : 0;
-        else f = pref.find((p) => p === prev || p === v);
-        if (f) for (let k = 0, qq = q; k < run; k++, qq += dq) if (!F[qq]) F[qq] = f;
+        for (const { di, dj, d, L, diag, dq } of DIRS) {
+          const pi = i - di, pj = j - dj, prev = pj >= 0 && pj < NZ && pi >= 0 && pi < NX ? T[q - dq] : KEEP;
+          if (!prev) continue; // 토막 가운데
+          if (!hard(prev)) continue; // 앞이 KEEP·운동장이면 이 토막은 안 메운다
+          let run = 1, ii = i + di, jj = j + dj, v = 0;
+          while (ii >= 0 && jj >= 0 && ii < NX && jj < NZ) { v = T[jj * NX + ii]; if (v) break; if (++run > L) break; ii += di; jj += dj; }
+          if (!v || run > L || !hard(v)) continue;
+          let f = 0;
+          if (prev === K.car && v === K.car) f = run * R * diag <= 0.75 ? K.car : 0;
+          else f = pref.find((p) => p === prev || p === v);
+          if (!f) continue;
+          const tag = f | (d << 4);
+          for (let k = 0, qq = q; k < run; k++, qq += dq) { const o = F[qq]; if (!o || o >> 4 > d) F[qq] = tag; }
+        }
       }
     }
+    for (let q = 0; q < F.length; q++) F[q] &= 15;
   }
   // 쐐기 끝 톱니 없애기: 네 방향으로만 재면 비스듬한 쐐기(ㄱ자 갈림 안쪽, 비스듬히 만나는 보도 사이)에서 메움 끝이 줄마다 달라
   // 0.5 ~ 1m 계단(톱니)이 된다. 지름 MAXW 원이 통째로 들어가는 잔디(꽃밭 · 물 · 캠퍼스 밖도 원이 들어갈 수 있는 곳으로 친다)는
