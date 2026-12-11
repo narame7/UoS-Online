@@ -248,10 +248,15 @@ export class Builder {
     this.inB = (x, z) => x > terrain.x0 + m && x < terrain.x0 + terrain.w - m && z > terrain.z0 + m && z < terrain.z0 + terrain.d - m;
   }
   // 꼭짓점마다 부르니 새 Vector3 를 만들지 않고 한 개를 다시 쓴다 (값은 Vector3.normalize 와 같은 셈: 길이로 나누기 = 1/길이 곱하기)
+  // 최근 8 꼭짓점 기억: 이웃 세모·띠 조각이 같은 꼭짓점을 거듭 물어 높이를 네 번씩 다시 쟀다 (값은 같다. H 가 바뀌면 비운다: 판 밑 길은 road.H = H0)
   normalAt(x, z) {
     const H = this.H, e = this.e, n = this._n || (this._n = { x: 0, y: 0, z: 0 });
+    let C = this._nc;
+    if (!C || this._nH !== H) { C = this._nc || (this._nc = new Float64Array(40)); C.fill(NaN); this._nH = H; this._nw = 0; }
+    for (let i = 0; i < 40; i += 5) if (C[i] === x && C[i + 1] === z) { n.x = C[i + 2]; n.y = C[i + 3]; n.z = C[i + 4]; return n; }
     const nx = H(x - e, z) - H(x + e, z), ny = 2 * e, nz = H(x, z - e) - H(x, z + e), k = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
     n.x = nx * k; n.y = ny * k; n.z = nz * k;
+    const w = this._nw; C[w] = x; C[w + 1] = z; C[w + 2] = n.x; C[w + 3] = n.y; C[w + 4] = n.z; this._nw = (w + 5) % 40;
     return n;
   }
   vert(x, y, z, n, c, p) {
