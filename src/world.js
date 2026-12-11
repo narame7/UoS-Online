@@ -904,13 +904,21 @@ function buildBuildings(data, terrain, opts) {
   };
   // 차도 위에는 기둥을 세우지 않는다 (국제학사 신관~본관 무벽 통로: 수치지형도 도로경계가 지붕 밑을 지나 안뜰 차도로 이어진다)
   const CAR_T = new Set(['service', 'living_street', 'unclassified', 'residential', 'tertiary', 'secondary_link', 'secondary']);
-  let carSegs = null;
+  // 토막을 16m 칸에 나눠 담아 둔다: 점을 품을 수 있는 토막(상자가 점을 품음)은 모두 점이 든 칸에 있다 (기둥마다 모든 차도 토막을 돌던 것, 결과 같음)
+  let carSegs = null, carBk = null;
   const onCar = (x, z) => {
-    carSegs ||= data.roads.filter((r) => CAR_T.has(r.t) && !r.area && !r.tn && r.pts.length > 1).flatMap((r) => r.pts.slice(1).map((q, i) => {
-      const a = r.pts[i], h = (r.w || 5) / 2 + 0.4;
-      return { a, b: q, h, x0: Math.min(a[0], q[0]) - h, x1: Math.max(a[0], q[0]) + h, z0: Math.min(a[1], q[1]) - h, z1: Math.max(a[1], q[1]) + h };
-    }));
-    return carSegs.some(({ a, b, h, x0, x1, z0, z1 }) => {
+    if (!carSegs) {
+      carSegs = data.roads.filter((r) => CAR_T.has(r.t) && !r.area && !r.tn && r.pts.length > 1).flatMap((r) => r.pts.slice(1).map((q, i) => {
+        const a = r.pts[i], h = (r.w || 5) / 2 + 0.4;
+        return { a, b: q, h, x0: Math.min(a[0], q[0]) - h, x1: Math.max(a[0], q[0]) + h, z0: Math.min(a[1], q[1]) - h, z1: Math.max(a[1], q[1]) + h };
+      }));
+      carBk = new Map();
+      for (const sg of carSegs) for (let i = Math.floor(sg.x0 / 16); i <= Math.floor(sg.x1 / 16); i++) for (let j = Math.floor(sg.z0 / 16); j <= Math.floor(sg.z1 / 16); j++) {
+        const k = i * 65536 + j; let L = carBk.get(k); if (!L) carBk.set(k, (L = [])); L.push(sg);
+      }
+    }
+    const L = carBk.get(Math.floor(x / 16) * 65536 + Math.floor(z / 16));
+    return !!L && L.some(({ a, b, h, x0, x1, z0, z1 }) => {
       if (x < x0 || x > x1 || z < z0 || z > z1) return false;
       const dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1e-9)));
       return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < h;
