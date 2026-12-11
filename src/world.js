@@ -361,7 +361,8 @@ function paintGround(data, rect, size) {
   const isCar = (t) => rank[t] >= 2;
   // 보행로 (띠보다 조금 좁게). 사람이 가로질러 다니는 흙·포장 마당(walkOpen, rest.js) 안 토막은 칠하지 않는다
   const openYard = data.areas.filter((a) => a.walkOpen);
-  const inOpenYard = (x, z) => openYard.some((a) => pointInPoly(x, z, a.pts));
+  const oyB = openYard.map((a) => polyBounds(a.pts)); // 테두리 상자 밖이면 안을 묻지 않는다 (1m 마다 묻는다, 결과 같음)
+  const inOpenYard = (x, z) => openYard.some((a, k) => { const B = oyB[k]; return x >= B.minx && x <= B.maxx && z >= B.minz && z <= B.maxz && pointInPoly(x, z, a.pts); });
   for (const r of roads) {
     if (isCar(r.t)) continue;
     const w = roadW(r) || 2, campus = inCampus(r.pts);
@@ -375,11 +376,15 @@ function paintGround(data, rect, size) {
   const segD = (p, a, b) => { const ex = b[0] - a[0], ez = b[1] - a[1], L = ex * ex + ez * ez || 1e-9, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ez) / L)); return Math.hypot(p[0] - a[0] - ex * t, p[1] - a[1] - ez * t); };
   // 길마다 1m 넓힌 bbox 를 미리 (그 밖 점은 토막 거리 1m 안일 수 없다, 결과 같음). 예전엔 길 끝마다 차도 천여 개 토막을 다 재어 불러오기 0.3초
   const carBox = new Map(cars.map((o) => { const xs = o.pts.map((q) => q[0]), zs = o.pts.map((q) => q[1]); return [o, [Math.min(...xs) - 1, Math.max(...xs) + 1, Math.min(...zs) - 1, Math.max(...zs) + 1]]; }));
-  const joined = (p, self) => cars.some((o) => { if (o === self) return false; const B = carBox.get(o); return p[0] >= B[0] && p[0] <= B[1] && p[1] >= B[2] && p[1] <= B[3] && o.pts.some((q, i) => i > 0 && segD(p, o.pts[i - 1], q) < 1); });
+  // 상자를 16m 칸에 나눠 담아 둔다: 점을 품은 상자는 모두 점이 든 칸에 있다 (길 끝마다 차도 천여 개 상자를 다 보던 것, 결과 같음)
+  const carBk = new Map();
+  for (const o of cars) { const B = carBox.get(o); for (let i = Math.floor(B[0] / 16); i <= Math.floor(B[1] / 16); i++) for (let j = Math.floor(B[2] / 16); j <= Math.floor(B[3] / 16); j++) { const k = i * 65536 + j; let L = carBk.get(k); if (!L) carBk.set(k, (L = [])); L.push(o); } }
+  const joined = (p, self) => (carBk.get(Math.floor(p[0] / 16) * 65536 + Math.floor(p[1] / 16)) || []).some((o) => { if (o === self) return false; const B = carBox.get(o); return p[0] >= B[0] && p[0] <= B[1] && p[1] >= B[2] && p[1] <= B[3] && o.pts.some((q, i) => i > 0 && segD(p, o.pts[i - 1], q) < 1); });
   g.lineCap = gm.lineCap = 'butt';
   // 흙 공터(area:dirt) 안을 지나는 통로·service 길은 칠하지 않는다 (paths.js 의 3D 띠와 같이): 1m 마다 끊어 공터 밖 토막만
   const dirt = data.areas.filter((a) => a.t === 'area:dirt');
-  const inDirt = (x, z) => dirt.some((a) => pointInPoly(x, z, a.pts));
+  const dirtB = dirt.map((a) => polyBounds(a.pts)); // 테두리 상자 밖이면 안을 묻지 않는다 (결과 같음)
+  const inDirt = (x, z) => dirt.some((a, k) => { const B = dirtB[k]; return x >= B.minx && x <= B.maxx && z >= B.minz && z <= B.maxz && pointInPoly(x, z, a.pts); });
   const outRuns = (P) => runsOutside(P, inDirt);
   for (const r of cars) {
     const w = (roadW(r) || 4) - 0.3;
