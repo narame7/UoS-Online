@@ -162,7 +162,12 @@ class Cover {
       const [ax, az] = pts[s - 1], [bx, bz] = pts[s], ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9;
       const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - r - this.x0) / res)), i1 = Math.min(this.w - 1, Math.floor((Math.max(ax, bx) + r - this.x0) / res));
       const j0 = Math.max(0, Math.floor((Math.min(az, bz) - r - this.z0) / res)), j1 = Math.min(this.d - 1, Math.floor((Math.max(az, bz) + r - this.z0) / res));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      // 줄마다 선에서 r 안인 띠가 걸친 x 구간만 (한 칸씩 여유. 띠 밖 칸은 아래 거리 검사에서 어차피 빠진다): 길고 비스듬한 토막이 상자 네모를 다 돌았다
+      const hw = Math.abs(ez) > 1e-6 ? Math.abs(r * Math.sqrt(LL) / ez) : 0;
+      for (let j = j0; j <= j1; j++) {
+        let ia = i0, ib = i1;
+        if (hw) { const xc = ax + (this.z0 + (j + 0.5) * res - az) * ex / ez; ia = Math.max(i0, Math.floor((xc - hw - this.x0) / res - 0.5) - 1); ib = Math.min(i1, Math.ceil((xc + hw - this.x0) / res - 0.5) + 1); }
+        for (let i = ia; i <= ib; i++) {
         const x = this.x0 + (i + 0.5) * res, z = this.z0 + (j + 0.5) * res;
         const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / LL));
         const dx = x - ax - ex * t, dz = z - az - ez * t;
@@ -170,6 +175,7 @@ class Cover {
         const k = j * this.w + i;
         if (this.id[k] === id) continue; // 같은 길이 두 번 세지 않게
         this.id[k] = id; if (this.n[k] < 255) this.n[k]++;
+        }
       }
     }
   }
@@ -859,9 +865,12 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   const wbs = walks.map((wk) => bb(wk.pts));
   const done = [], zebra = [], signals = [], diamonds = []; // signals: 큰길 횡단보도 신호등 자리 (signals.js, traffic.js)
   // 다른 차도가 이 점을 지나가나 (끝나는 길이면 괜찮다: 골목 입구 앞 횡단보도)
+  // 차도 꼭짓점 상자(+h)에서 벗어난 점은 어느 토막에서도 h 안이 아니라 그 차도는 거짓이다: 상자만 보고 넘긴다 (같은 답)
+  const ptsBox = new WeakMap(), boxOfPts = (P) => { let b = ptsBox.get(P); if (!b) ptsBox.set(P, (b = bb(P))); return b; };
   const throughOther = (cr, P) => cars.some((o) => {
     if (o === cr) return false;
     const h = widthOf(o) / 2 + 0.5, e0 = o.pts[0], e1 = o.pts[o.pts.length - 1];
+    const ob = boxOfPts(o.pts); if (P[0] < ob[0] - h - 1e-6 || P[0] > ob[1] + h + 1e-6 || P[1] < ob[2] - h - 1e-6 || P[1] > ob[3] + h + 1e-6) return false;
     if (Math.hypot(e0[0] - P[0], e0[1] - P[1]) < h + 2.5 || Math.hypot(e1[0] - P[0], e1[1] - P[1]) < h + 2.5) return false;
     for (let i = 1; i < o.pts.length; i++) {
       const [ax, az] = o.pts[i - 1], [bx, bz] = o.pts[i], ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9;
@@ -884,10 +893,14 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
     }
   };
   let crossings = 0;
+  // 보행로 상자를 32m 칸 색인에 넣어 차도 상자와 같은 칸에 걸친 보행로만, 원래 번호 차례대로 본다 (상자가 안 겹치는 보행로는 아래에서 바로 돌아갔다. 같은 답)
+  const WG = 32, wGrid = new Map();
+  wbs.forEach((b, wi) => { for (let i = Math.floor(b[0] / WG); i <= Math.floor(b[1] / WG); i++) for (let j = Math.floor(b[2] / WG); j <= Math.floor(b[3] / WG); j++) { const k = i * 100003 + j; let L = wGrid.get(k); if (!L) wGrid.set(k, (L = [])); L.push(wi); } });
   for (const cr of cars) {
-    const w = widthOf(cr), cb = bb(cr.pts);
-    walks.forEach((wk, wi) => {
-      const wb = wbs[wi];
+    const w = widthOf(cr), cb = bb(cr.pts), wNear = new Set();
+    for (let i = Math.floor(cb[0] / WG); i <= Math.floor(cb[1] / WG); i++) for (let j = Math.floor(cb[2] / WG); j <= Math.floor(cb[3] / WG); j++) for (const wi of wGrid.get(i * 100003 + j) || []) wNear.add(wi);
+    [...wNear].sort((a, b) => a - b).forEach((wi) => {
+      const wk = walks[wi], wb = wbs[wi];
       if (wb[1] < cb[0] || wb[0] > cb[1] || wb[3] < cb[2] || wb[2] > cb[3]) return;
       for (let i = 1; i < cr.pts.length; i++) for (let j = 1; j < wk.pts.length; j++) {
         const X = segX(cr.pts[i - 1], cr.pts[i], wk.pts[j - 1], wk.pts[j]);
