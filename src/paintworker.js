@@ -4,6 +4,7 @@ import { paintIvy } from './ivypaint.js';
 import { drawFacade } from './facadepaint.js';
 import { drawBanners } from './bannerpaint.js';
 import { drawSigns } from './signpaint.js';
+import { drawWallText } from './walltextpaint.js';
 
 self.onmessage = (e) => {
   const { id, kind, job, sizes } = e.data;
@@ -13,6 +14,7 @@ self.onmessage = (e) => {
     else if (kind === 'facade') drawFacade(gs[0], gs[1], job.spec, job.seed, job.scale); // 캔버스 순서: 낮, 밤 불빛
     else if (kind === 'banners') drawBanners(gs[0]); // 현수막 글 모음
     else if (kind === 'signs') drawSigns(gs[0], job); // 동네 가게 간판 글 모음
+    else if (kind === 'walltext') drawWallText(gs[0], job.W, job.H, job.lines, job.align, job.color); // 벽 글자 (wallart.js)
     else throw new Error('모르는 그림 ' + kind);
     const bitmaps = cs.map((c) => c.transferToImageBitmap());
     self.postMessage({ id, bitmaps }, bitmaps);

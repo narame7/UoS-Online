@@ -21,6 +21,7 @@ import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { HAWK, HAWK_ASPECT } from './hawk.js';
 import { paintIvy } from './ivypaint.js';
 import { paintJob } from './paintjobs.js';
+import { PAINT, wallTextSize, drawWallText } from './walltextpaint.js';
 
 function pip(x, z, pts) {
   let inside = false;
@@ -64,8 +65,6 @@ function wallOf(pts, face, near) {
   return best;
 }
 
-const PAINT = '#f1eee8';
-const KO_FONT = '"Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
 
 // 매: 다각형 꼭짓점 사이 가운데를 지나는 2차 곡선으로 매끈하게 채운다
 export function hawkCanvas() { // campus_fun.js 가 날아오르는 이루매로도 쓴다
@@ -87,29 +86,13 @@ export function hawkCanvas() { // campus_fun.js 가 날아오르는 이루매로
   return c;
 }
 
-// 글자: 글자 높이를 줄 간격의 1/1.36 으로 (사진), 가장 긴 줄이 상자 너비를 꽉 채우게 가로로 맞춘다
+// 벽 글자 캔버스: 붓질은 walltextpaint.js. 그림 일꾼에게 맡기고(글자 큰 2048 캔버스 여럿이 불러오기를 0.2초 남짓 잡았다), 못 쓰면 바로 그린다
 function textCanvas(lines, aspect, align = 'left', color = PAINT) {
-  const W = 2048, H = Math.max(64, Math.round(W / aspect));
+  const [W, H] = wallTextSize(aspect);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  g.fillStyle = color; g.textBaseline = 'alphabetic';
-  const cap = H / (1 + (lines.length - 1) * 1.36), pitch = cap * 1.36;
-  const font = (px) => `600 ${px}px "Helvetica Neue", Helvetica, Arial, ${KO_FONT}`;
-  g.font = font(100);
-  const ink = (t) => { const m = g.measureText(t); return { l: m.actualBoundingBoxLeft, r: m.actualBoundingBoxRight, a: m.actualBoundingBoxAscent, d: m.actualBoundingBoxDescent }; };
-  const m0 = ink(lines[0]);
-  const px = 100 * cap / Math.max(1, m0.a + m0.d);
-  g.font = font(px);
-  const ms = lines.map(ink);
-  const sx = W / Math.max(...ms.map((m) => m.l + m.r));
-  g.save(); g.scale(sx, 1);
-  lines.forEach((t, i) => {
-    const m = ms[i], w = m.l + m.r;
-    const x = align === 'right' ? W / sx - w + m.l : align === 'center' ? (W / sx - w) / 2 + m.l : m.l;
-    g.fillText(t, x, i * pitch + m.a);
-  });
-  g.restore();
-  return c;
+  const tex = new THREE.CanvasTexture(c);
+  paintJob('walltext', { W, H, lines, align, color }, [c], [tex], () => drawWallText(c.getContext('2d'), W, H, lines, align, color));
+  return tex;
 }
 
 // 하늘빛이 비치는 유리(facade.sheen)와 그 틀: 밤에는 비칠 하늘이 없으니 끈다 (win: 0 낮 ~ 1 밤)
@@ -211,8 +194,8 @@ export function buildWallArt(b, pts, base, fh, opts = {}) {
   for (const m of b.mural || []) {
     const W = wallOf(pts, m.face, m.near);
     if (!W) continue;
-    const cv = m.kind === 'text' ? textCanvas(m.lines || [''], W.len * (m.to - m.from) / (m.y1 - m.y0), m.align, m.color) : hawkCanvas();
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const tex = m.kind === 'text' ? textCanvas(m.lines || [''], W.len * (m.to - m.from) / (m.y1 - m.y0), m.align, m.color) : new THREE.CanvasTexture(hawkCanvas());
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.3, roughness: 0.8, depthWrite: false,
       ...(m.glow ? { emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: m.glow } : {}) });
     if (m.glow) SHEEN.push([mat, m.glow]); // 낮에만 (밤에는 비칠 빛이 없다)
