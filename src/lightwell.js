@@ -9,7 +9,7 @@
 // 마당 바닥 쪽 건물 면의 유리문과 창은 사진이 없어 짐작 (계단이 닿는 곳이니 문이 있어야 한다).
 // 5m 지형 격자로는 곧은 옹벽을 깎을 수 없어 garage.js 경사로처럼 마당 안은 지형을 그리지 않고(셰이더 구멍) 높이는 마당 바닥, 계단 단으로 바꾼다.
 import * as THREE from 'three';
-import { boxNIXform } from './boxni.js';
+import { boxXRec, expandBoxRecs } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight } from './paths.js';
 import { rectBox, outRect } from './pip.js';
@@ -176,10 +176,10 @@ export function buildWells(WP, opts = {}) {
   if (!WP?.wells.length && !WP?.courts?.length) return { group, colliders };
   const lists = { wall: [], cope: [], floor: [], step: [], metal: [], glass: [], frame: [], pave: [], panel: [], lite: [] };
   // 틀 좌표 상자: u0..u1, v0..v1, y0..y1
-  // 틀 기저로 돌리고 옮긴 상자를 펼친 꼴로 바로 만든다 (boxni.js: BoxGeometry → applyMatrix4 → translate → toNonIndexed 와 같은 값)
+  // 틀 기저로 돌리고 옮긴 상자 표시 (boxni.js boxXRec): 합칠 때 이어진 상자들을 한 배열에 펼쳐 적는다 (BoxGeometry → applyMatrix4 → translate → toNonIndexed 를 합친 것과 같은 값)
   const box = (F, list, u0, u1, v0, v1, y0, y1) => {
     const [cx, cz] = F.P((u0 + u1) / 2, (v0 + v1) / 2);
-    list.push(boxNIXform(u1 - u0, y1 - y0, v1 - v0, [new THREE.Matrix4().makeBasis(new THREE.Vector3(F.tx, 0, F.tz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(F.nx, 0, F.nz)), new THREE.Matrix4().makeTranslation(cx, (y0 + y1) / 2, cz)]));
+    list.push(boxXRec(u1 - u0, y1 - y0, v1 - v0, [new THREE.Matrix4().makeBasis(new THREE.Vector3(F.tx, 0, F.tz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(F.nx, 0, F.nz)), new THREE.Matrix4().makeTranslation(cx, (y0 + y1) / 2, cz)]));
   };
   const strip = (F, u0, u1, v0, v1, top) => { const c = F.rect(u0, u1, v0, v1); colliders.push({ pts: c, minx: Math.min(...c.map((p) => p[0])), maxx: Math.max(...c.map((p) => p[0])), minz: Math.min(...c.map((p) => p[1])), maxz: Math.max(...c.map((p) => p[1])), top }); };
   for (const F of WP.wells) {
@@ -267,7 +267,7 @@ export function buildWells(WP, opts = {}) {
   };
   for (const [k, list] of Object.entries(lists)) {
     if (!list.length) continue;
-    const m = new THREE.Mesh(mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g))), mats[k]);
+    const m = new THREE.Mesh(mergeGeometries(expandBoxRecs(list)), mats[k]);
     m.castShadow = k !== 'glass' && k !== 'floor'; m.receiveShadow = true;
     if (k === 'wall') m.userData.noGroundCheck = true; // 벽 윗면은 갓돌 속에 묻힌다 (바닥 겹침 검사가 보이는 면만 보게)
     group.add(m);
