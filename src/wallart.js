@@ -243,7 +243,7 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
       if (!hole(nx, ny)) S.push(Math.max(1, w * ppm), X(x), Y(y), X(nx), Y(ny));
       x = nx; y = ny;
       const dens = 1 - 0.55 * Math.pow(y / top, 2);
-      for (let q = 0; q < 10; q++) if (r() < dens) leaves.push([x + (r() - 0.5) * 0.9, y + (r() - 0.35) * 0.6]);
+      for (let q = 0; q < 10; q++) if (r() < dens) leaves.push(x + (r() - 0.5) * 0.9, y + (r() - 0.35) * 0.6); // 잎 자리는 x, y 를 이어 적는다 (잎마다 배열을 만들지 않게)
       if (depth < 3 && r() < 0.05) grow(x, y, Math.min(top, y + 0.8 + r() * 2.4), (r() < 0.5 ? -1 : 1) * (0.7 + r() * 0.8), w * 0.7, depth + 1);
     }
   };
@@ -254,12 +254,13 @@ function ivyCanvases(wm, hm, seed, hole, flat) {
     const top = hm * (flat ? 0.82 + r() * 0.18 : (0.3 + 0.7 * e) * (0.72 + r() * 0.28));
     grow(x, 0, top, (r() - 0.5) * 0.4, 0.04, 0);
   }
-  for (const [x, y] of leaves) {
+  for (let i = 0; i < leaves.length; i += 2) {
+    const x = leaves[i], y = leaves[i + 1];
     if (x < 0 || x > wm || y < 0 || y > hm || hole(x, y)) continue;
     const g = (165 + r() * 90) | 0, a = 0.4 + r() * 0.6, sz = (0.09 + r() * 0.09) * ppm, ang = r() * Math.PI;
     L.push(X(x), Y(y), sz, ang, g, a);
   }
-  return { leaf, stem, job: { W, H, S: Float64Array.from(S), L: Float64Array.from(L) } };
+  return { leaf, stem, job: { W, H, S: new Float64Array(S), L: new Float64Array(L) } }; // 같은 값 (from 은 하나씩 돌며 옮겨 느렸다)
 }
 
 // 담쟁이 그림은 그림 일꾼이 그린다 (paintjobs.js). 일꾼을 못 쓰면 여기서 바로 그린다
