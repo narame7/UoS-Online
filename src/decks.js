@@ -254,11 +254,13 @@ export function planDecks(data, terrain) {
     D.raised = raised;
     // 판 밑을 지나는 차도: 버스(3.2m)가 거더에 닿지 않게 거더를 얇게 (틈 4m 를 남기고, 0.5m 까지)
     D.girder = GIRDER;
+    // 판 꺾은선 x 범위는 한 번만 (예전엔 차도 2m 점마다 배열을 새로 만들어 다시 쟀다, 결과 같음)
+    const pxMin = Math.min(...P.map((p) => p[0])), pxMax = Math.max(...P.map((p) => p[0]));
     for (const r of data.roads) {
       if (r.deck || r.area || !CAR.test(r.t) || r.pts.length < 2) continue;
       for (let i = 1; i < r.pts.length; i++) for (let k = 0, m = Math.max(1, Math.ceil(Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]) / 2)); k <= m; k++) {
         const x = r.pts[i - 1][0] + (r.pts[i][0] - r.pts[i - 1][0]) * k / m, z = r.pts[i - 1][1] + (r.pts[i][1] - r.pts[i - 1][1]) * k / m;
-        if (x < Math.min(...P.map((p) => p[0])) - 60 || x > Math.max(...P.map((p) => p[0])) + 60) continue;
+        if (x < pxMin - 60 || x > pxMax + 60) continue;
         const q = project(P, x, z);
         if (q.s > smin + 1 && q.s < smax - 1 && q.t > tmin && q.t < tmax) D.girder = Math.min(D.girder, Math.max(0.5, deckH(D, q.s, q.t) - terrain.heightAt(x, z) - 4.0));
       }
