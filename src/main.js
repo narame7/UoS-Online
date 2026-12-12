@@ -99,6 +99,9 @@ async function boot() {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.6;
   scene.add(sun, sun.target);
+  // 셰이더 만들기를 미리 맡긴다: 빛·안개까지 갖춘 지금 장면으로 재질마다 셰이더를 만들어 두면(gl 명령만 보내고 기다리지 않는다),
+  // 아래 사람·게임 준비를 하는 동안 그래픽 쪽이 만들고 첫 화면은 다 된 것을 쓴다. 예전엔 첫 화면에서 한꺼번에 만들며 기다렸다
+  renderer.compile(scene, camera);
 
   const input = new Input(canvas);
   if (input.isTouch) document.body.classList.add('touch');
