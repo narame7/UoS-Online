@@ -9,7 +9,7 @@
 //   (옆 건물 벽이 묻히지 않게) 판을 그 위에 얹는다. rail: 관목 대신 쇠 난간. abut: 바깥이 테니스장 단인 변은 벽, 난간을 두지 않는다.
 //   경사로(와 walk 가 있는 마당) 위를 지나는 땅의 보도는 잘라내고, 가운데 선(a→b, walk)을 hidden 보도로 걷는 길 그물에 잇는다.
 import * as THREE from 'three';
-import { boxNIXform } from './boxni.js';
+import { boxXRec, expandBoxRecs } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 export const LEVELS = [
@@ -398,7 +398,7 @@ export function buildLevels(G, terrain, opts = {}) {
   const boxAt = (list, cx, cz, dx, dz, w, l, y0, y1) => { // 가운데, 방향(길이 축), 폭, 길이
     // 오른손 기준축 (X × Y = Z): (-dz, 0, dx) 로 두면 거울상이 되어 면이 뒤집혀(안쪽만 그려져) 단 윗면이 비어 보였다
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(dz, 0, -dx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, 0, dz)).setPosition(cx, (y0 + y1) / 2, cz);
-    list.push(boxNIXform(w, y1 - y0, l, [m])); // 모두 add() 에서 펼쳐 합치니 펼친 상자로 바로 (boxni.js, BoxGeometry.applyMatrix4 와 같은 값)
+    list.push(boxXRec(w, y1 - y0, l, [m])); // 모두 add() 에서 합치니 표시만 넣고, 합칠 때 이어진 상자들을 한 배열에 펼쳐 적는다 (boxni.js, BoxGeometry.applyMatrix4 → toNonIndexed 와 같은 값)
   };
   const strip = (ax, az, bx, bz, nx, nz, w, top) => { // 선 a-b 에서 n 쪽으로 폭 w 인 충돌 띠
     const c = [[ax, az], [bx, bz], [bx + nx * w, bz + nz * w], [ax + nx * w, az + nz * w]];
@@ -548,7 +548,7 @@ export function buildLevels(G, terrain, opts = {}) {
   }
   const add = (list, mat, name) => {
     if (!list.length) return;
-    const m = new THREE.Mesh(mergeGeometries(list.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; })), mat);
+    const m = new THREE.Mesh(mergeGeometries(expandBoxRecs(list).map((g) => { if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; })), mat);
     m.name = name; m.castShadow = !!opts.shadows; m.receiveShadow = !!opts.shadows;
     group.add(m);
   };
@@ -580,16 +580,17 @@ export function buildLevels(G, terrain, opts = {}) {
     add(list, brick ? new THREE.MeshStandardMaterial({ map: brickTexture(), roughness: 0.9 }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.88 }), '마당 판');
   }
   add(wall, new THREE.MeshStandardMaterial({ color: '#b4b1aa', roughness: 0.9, side: THREE.DoubleSide }), '옹벽');
-  for (const [c, list] of Object.entries(walls)) {
+  for (const [c, L0] of Object.entries(walls)) {
     const brick = c === '#9c7766'; // 벽돌 화단 턱: 계단 챌판과 같은 무늬 (벽 방향 좌표, 높이)
+    const list = brick ? expandBoxRecs(L0) : L0; // 꼭짓점마다 무늬 좌표를 매기려면 상자 표시를 먼저 펼친다 (꼭짓점마다 같은 셈이라 값이 같다)
     if (brick) for (const g of list) { const p = g.attributes.position, nm = g.attributes.normal, uv = []; for (let k = 0; k < p.count; k++) uv.push((Math.abs(nm.getX(k)) < 0.5 ? p.getX(k) : p.getZ(k)) / 1.2, (p.getY(k) * 2) / 1.2); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
     add(list, brick ? new THREE.MeshStandardMaterial({ map: brickTexture(), roughness: 0.9, side: THREE.DoubleSide }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, side: THREE.DoubleSide }), '옹벽');
   }
   add(hedge, new THREE.MeshStandardMaterial({ color: '#3d6234', roughness: 0.95 }), '관목');
   add(nose, new THREE.MeshStandardMaterial({ color: '#6c6b67', roughness: 0.9 }), '계단 미끄럼막이 홈');
-  for (const [c, list] of Object.entries(stepBy)) {
+  for (const [c, L0] of Object.entries(stepBy)) {
     // 계단 색 (S.color): 벽돌(#9c7766)은 마당 판과 같은 벽돌 무늬 (땅 좌표 1.2m 한 장, 챌판은 높이로)
-    const brick = c === '#9c7766';
+    const brick = c === '#9c7766', list = brick ? expandBoxRecs(L0) : L0; // 무늬 좌표를 매기려면 상자 표시를 먼저 펼친다
     if (brick) for (const g of list) { const p = g.attributes.position, nm = g.attributes.normal, uv = []; for (let k = 0; k < p.count; k++) { const up = Math.abs(nm.getY(k)) > 0.5; uv.push((up || Math.abs(nm.getX(k)) < 0.5 ? p.getX(k) : p.getZ(k)) / 1.2, (up ? p.getZ(k) : p.getY(k) * 2) / 1.2); } g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); }
     add(list, brick ? new THREE.MeshStandardMaterial({ map: brickTexture(), roughness: 0.9 }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }), '계단');
   }
