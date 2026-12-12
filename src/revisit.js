@@ -51,7 +51,9 @@ export function openRevisit(opts = {}) {
   rv.put = (name, pack) => {
     pend.set(name, pack);
     clearTimeout(timer);
-    timer = setTimeout(() => (globalThis.requestIdleCallback || setTimeout)(flush), 8000); // 첫 화면이 뜬 뒤 한가할 때 담는다
+    // 첫 화면이 뜬 뒤 한가할 때 담는다. 그리기가 쉬지 않고 돌면 한가한 틈이 오지 않아(머리 없는 크롬에서 60초 넘게) 영영 못 담았다:
+    // 5초를 넘기면 바쁘더라도 담는다
+    timer = setTimeout(() => (globalThis.requestIdleCallback ? requestIdleCallback(flush, { timeout: 5000 }) : flush()), 8000);
   };
   rv.memo = (name, compute, pack = (v) => v, unpack = (v) => v) => {
     const got = rv.take(name, unpack);

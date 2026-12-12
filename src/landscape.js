@@ -184,13 +184,41 @@ function hashStr(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCode
 
 // ---------------------------------------------------------------- 계획 세우기
 export const LAMP_STATS = {}; // 시험용: OSM 등 세운 수·못 세운 수, 규칙으로 채운 캠퍼스 등 수
+// 다시 찾을 때 (revisit.js): 길 격자를 지은 바로 뒤 값(섬, 운동장 등을 더 칠하기 전)을 담아 두고 꺼내 쓴다. 코드·자료가 같으면 값도 같다.
+// 격자 둘(각 200만 칸)은 같은 값이 이어진 줄 길이로 접어 담는다. 담기(접기)는 불러오기가 끝난 뒤 한가할 때, 지금 값을 베껴 둔 것으로 한다
+function rle(A) {
+  const v = [], n = [];
+  for (let i = 0; i < A.length;) { const x = A[i]; let j = i + 1; while (j < A.length && A[j] === x) j++; v.push(x); n.push(j - i); i = j; }
+  return { v: Uint8Array.from(v), n: Uint32Array.from(n) };
+}
+function unrle(R, len) {
+  if (!R || !(R.v instanceof Uint8Array) || !(R.n instanceof Uint32Array) || R.v.length !== R.n.length) return null;
+  const A = new Uint8Array(len); let o = 0;
+  for (let k = 0; k < R.v.length; k++) { if (o + R.n[k] > len) return null; if (R.v[k]) A.fill(R.v[k], o, o + R.n[k]); o += R.n[k]; }
+  return o === len ? A : null;
+}
+function roadMaskOf(terrain, roads, rv) {
+  const w = Math.ceil(terrain.w), d = Math.ceil(terrain.d);
+  const got = rv?.take('roadMask', (o) => {
+    if (!o || o.x0 !== terrain.x0 || o.z0 !== terrain.z0 || o.w !== w || o.d !== d) return null;
+    const a = unrle(o.a, w * d), s = unrle(o.s, w * d);
+    if (!a || !s) return null;
+    const m = Object.create(RoadMask.prototype);
+    m.x0 = terrain.x0; m.z0 = terrain.z0; m.res = 1; m.w = w; m.d = d; m.a = a; m.s = s; // 생성자가 두는 값과 같은 차례
+    return m;
+  });
+  if (got) return got;
+  const m = new RoadMask(terrain, roads);
+  if (rv) { const a = m.a.slice(), s = m.s.slice(); rv.put('roadMask', () => ({ x0: m.x0, z0: m.z0, w: m.w, d: m.d, a: rle(a), s: rle(s) })); }
+  return m;
+}
 const LAWN_TRIES = 2.8; // 잔디 칸마다 뽑아 보는 횟수 (칸 가득 캠퍼스일 때 목표 그루 수의 배)
 function plan(data, terrain, isBlocked, opts) {
   // 나무·관목·벤치 자리 뽑기: 길·건물·면·잔디 칸마다 제 자리(첫·끝 점, 칸 번호)로 씨앗을 따로 둔다 (2026-12-06).
   // 예전 한 줄 난수(rng(2026))는 길 하나만 바뀌어도 그 뒤 뽑기가 모두 밀려 캠퍼스 곳곳 나무가 다시 섞였다
   const seed = (...a) => rng(hashStr(a.join('|')));
   const key = (pts) => pts[0].join(',') + '>' + pts[pts.length - 1].join(',');
-  const mask = new RoadMask(terrain, data.roads);
+  const mask = roadMaskOf(terrain, data.roads, opts.revisit);
   for (const I of data.islands || []) { mask.fillPoly(I.pts); for (const f of I.flares || []) mask.fillPoly(f.pts); } // 차로 사이 섬과 틈 채움도 차도
   // 운동장, 코트, 주차장, 놀이터(모두 캠퍼스 밖)에는 나무와 시설을 두지 않는다
   for (const a of data.areas) if (a.t === 'leisure=pitch' || a.t === 'leisure=track' || a.t === 'leisure=stadium' || a.t === 'amenity=parking' || a.t === 'leisure=playground') mask.fillPoly(a.pts);
