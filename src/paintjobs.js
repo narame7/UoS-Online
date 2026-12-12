@@ -9,7 +9,7 @@ if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && !
   } catch (e) { P.W = null; }
 }
 
-// kind: 'ivy' | 'facade' | 'banners' | 'signs' | 'walltext' (paintworker.js), job: 일꾼에게 보낼 그림 일, canvases: 그림을 받을 화면 쪽 캔버스(일꾼이 같은 크기로 그린다),
+// kind: 'ivy' | 'facade' | 'banners' | 'signs' | 'walltext' | 'ground' (paintworker.js), job: 일꾼에게 보낼 그림 일, canvases: 그림을 받을 화면 쪽 캔버스(일꾼이 같은 크기로 그린다),
 // texs: 다 받으면 다시 올릴 텍스처, here: 화면 쪽에서 바로 그리기
 export function paintJob(kind, job, canvases, texs, here) {
   if (!P.W) { here(); return; }

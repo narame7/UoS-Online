@@ -5,7 +5,8 @@ import { FACADES, ROWS, FLOOR_V, paintFacade, townRoof } from './facades.js';
 import { buildLandscape, roadW, LANDMARKS } from './landscape.js';
 import { buildPaths, paverPattern, meshHeight } from './paths.js';
 import { openRevisit } from './revisit.js';
-import { paintReady } from './paintjobs.js';
+import { paintReady, paintJob } from './paintjobs.js';
+import { Brush, drawBrush } from './groundpaint.js';
 import { planGates, buildGates } from './gates.js';
 import { grassTint } from './season.js';
 import { planEntrances, entranceWalks, buildEntrances, surfaceHeight, LOOKS } from './entrances.js';
@@ -213,17 +214,23 @@ export class Grid {
 
 // ------------------------------------------------------------ 색, 무늬
 
+// 잡음 화소 (RGBA, 회색): 바닥 그림 결 무늬(그림 일꾼에게 화소로 보낸다)와 detail 텍스처가 같이 쓴다
+function noisePixels(size, seed, amp) {
+  const d = new Uint8ClampedArray(size * size * 4);
+  const r = rng(seed);
+  for (let i = 0; i < size * size; i++) {
+    const v = 128 + (r() - 0.5) * amp * 2;
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v;
+    d[i * 4 + 3] = 255;
+  }
+  return d;
+}
 function noiseCanvas(size, seed, amp = 40) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
   const img = g.createImageData(size, size);
-  const r = rng(seed);
-  for (let i = 0; i < size * size; i++) {
-    const v = 128 + (r() - 0.5) * amp * 2;
-    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
-  }
+  img.data.set(noisePixels(size, seed, amp));
   g.putImageData(img, 0, 0);
   return c;
 }
@@ -251,7 +258,8 @@ function runsOutside(P, inside) {
 function paintGround(data, rect, size) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   const mc = document.createElement('canvas'); mc.width = mc.height = size / 2;
-  const g = c.getContext('2d'), gm = mc.getContext('2d');
+  // 붓질은 적기만 하고 (Brush) 그리기는 그림 일꾼이 한다 (groundpaint.js, 맨 끝 paintJob). 적는 차례·값은 예전에 바로 그리던 것과 같다
+  const g = new Brush(), gm = new Brush();
   const sx = size / rect.w, sz = size / rect.d;
   const X = (x) => (x - rect.x0) * sx, Z = (z) => (z - rect.z0) * sz;
   const path = (ctx, pts, close) => {
@@ -411,11 +419,15 @@ function paintGround(data, rect, size) {
   // 결 (자글자글한 질감)
   g.globalCompositeOperation = 'overlay';
   g.globalAlpha = 0.18;
-  g.fillStyle = g.createPattern(noiseCanvas(256, 7, 50), 'repeat');
+  g.fillStyle = g.createPattern({ w: 256, h: 256, data: noisePixels(256, 7, 50) }, 'repeat');
   g.fillRect(0, 0, size, size);
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
-  return { canvas: c, mask: mc };
+  // texs: 이 그림으로 만든 텍스처 (groundMaterial 이 넣는다: 그림을 다 받으면 다시 올린다)
+  const texs = [], job = { g: g.pack(), m: gm.pack() };
+  const mk = (w, h) => { const t = document.createElement('canvas'); t.width = w; t.height = h; return t; };
+  paintJob('ground', job, [c, mc], texs, () => { drawBrush(c.getContext('2d'), job.g, mk); drawBrush(mc.getContext('2d'), job.m, mk); });
+  return { canvas: c, mask: mc, texs };
 }
 
 // ------------------------------------------------------------ 건물
@@ -2331,6 +2343,7 @@ export async function buildWorld(data, opts, progress) {
     G.tex.colorSpace = THREE.SRGBColorSpace;
     G.tex.anisotropy = opts.anisotropy;
     G.maskTex = new THREE.CanvasTexture(G.mask);
+    G.texs.push(G.tex, G.maskTex);
   }
   const groundTex = G.tex, maskTex = G.maskTex;
   const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96, metalness: 0 });
@@ -2541,7 +2554,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
     areaLabels.push({ name: a.name, x: a.c[0], y: terrain.heightAt(a.c[0], a.c[1]) + 4, z: a.c[1], kind: 'area' });
   }
 
-  await paintReady(); // 담쟁이·건물 외관 그림은 그림 일꾼이 그린다 (paintjobs.js)
+  await paintReady(); // 담쟁이·건물 외관·바닥 그림은 그림 일꾼이 그린다 (paintjobs.js)
   await paths.ready; // 길 세모는 길 깔기 일꾼이 그동안 쌓는다 (paths.js): 첫 화면 전에 다 받는다
   let lastT = 0;
   return {

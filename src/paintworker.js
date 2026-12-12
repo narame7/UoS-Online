@@ -5,6 +5,7 @@ import { drawFacade } from './facadepaint.js';
 import { drawBanners } from './bannerpaint.js';
 import { drawSigns } from './signpaint.js';
 import { drawWallText } from './walltextpaint.js';
+import { drawBrush } from './groundpaint.js';
 
 self.onmessage = (e) => {
   const { id, kind, job, sizes } = e.data;
@@ -15,6 +16,7 @@ self.onmessage = (e) => {
     else if (kind === 'banners') drawBanners(gs[0]); // 현수막 글 모음
     else if (kind === 'signs') drawSigns(gs[0], job); // 동네 가게 간판 글 모음
     else if (kind === 'walltext') drawWallText(gs[0], job.W, job.H, job.lines, job.align, job.color); // 벽 글자 (wallart.js)
+    else if (kind === 'ground') { const mk = (w, h) => new OffscreenCanvas(w, h); drawBrush(gs[0], job.g, mk); drawBrush(gs[1], job.m, mk); } // 바닥 그림과 재료 그림 (world.js paintGround)
     else throw new Error('모르는 그림 ' + kind);
     const bitmaps = cs.map((c) => c.transferToImageBitmap());
     self.postMessage({ id, bitmaps }, bitmaps);
