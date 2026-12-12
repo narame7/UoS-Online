@@ -2,6 +2,7 @@
 // 근거: 학교 사진(철쭉 핀 하늘못, 돌로 두른 섬, 물가 나무 울타리 옆 철쭉과 수양버들, 노천극장 앞 메타세쿼이아)과
 // Esri z19 항공사진(섬은 동쪽 물가 가까이 남북으로 긴 밝은 덩어리, 약 (195, -116)).
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 export const POND = '하늘못';
@@ -216,7 +217,7 @@ export function buildPond(water, terrain, opts) {
       arcs.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, 0.035, 5, false));
     }
     const am = wm.clone(); am.opacity = 0.55;
-    for (const [g, m] of [[jet, wm], [bell, bm], [ring, rm], [mergeGeometries(arcs), am]]) { const o = new THREE.Mesh(g, m); o.name = '하늘못분수'; o.userData.noGroundCheck = true; group.add(o); }
+    for (const [g, m] of [[jet, wm], [bell, bm], [ring, rm], [mergeGeometries(arcs), am]]) { const o = new THREE.Mesh(g, m); o.name = '하늘못분수'; o.userData.noGroundCheck = true; group.add(o); splitTwoSided(o); }
   }
   // 섬 흙 (철쭉 밑)
   const shape = new THREE.Shape(isl.map(([x, z]) => new THREE.Vector2(x, -z)));

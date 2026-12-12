@@ -19,17 +19,19 @@ function racketParts() {
   if (RACKET) return RACKET;
   const frame = new THREE.MeshStandardMaterial({ color: '#2c2f36', roughness: 0.5, metalness: 0.3 });
   const grip = new THREE.MeshStandardMaterial({ color: '#e9e6df', roughness: 0.8 });
-  const net = new THREE.MeshStandardMaterial({ color: '#f1f1e8', transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+  // 줄은 뒷면 재질, 앞면 재질 두 메시로 그린다 (twosided.js 와 같은 까닭: 비치는 양면 재질은 three 가 그릴 때마다 셰이더를 다시 고른다)
+  const net = new THREE.MeshStandardMaterial({ color: '#f1f1e8', transparent: true, opacity: 0.35, side: THREE.BackSide, depthWrite: false });
+  const netF = net.clone(); netF.side = THREE.FrontSide;
   const handle = new THREE.CylinderGeometry(0.014, 0.016, 0.3, 6).translate(0, -0.15, 0);
   const throat = new THREE.CylinderGeometry(0.008, 0.008, 0.1, 5).translate(0, -0.35, 0);
   const ring = new THREE.TorusGeometry(0.135, 0.011, 5, 20).scale(0.78, 1, 1).translate(0, -0.53, 0);
   const strings = new THREE.CircleGeometry(0.13, 16).scale(0.78, 1, 1).translate(0, -0.53, 0);
-  RACKET = { handle, throat, ring, strings, frame, grip, net };
+  RACKET = { handle, throat, ring, strings, frame, grip, net, netF };
   return RACKET;
 }
 function makeRacket() {
   const P = racketParts(), g = new THREE.Group();
-  g.add(new THREE.Mesh(P.handle, P.grip), new THREE.Mesh(P.throat, P.frame), new THREE.Mesh(P.ring, P.frame), new THREE.Mesh(P.strings, P.net));
+  g.add(new THREE.Mesh(P.handle, P.grip), new THREE.Mesh(P.throat, P.frame), new THREE.Mesh(P.ring, P.frame), new THREE.Mesh(P.strings, P.net), new THREE.Mesh(P.strings, P.netF)); // 뒷면을 먼저 만든다 (id 가 작아 먼저 그린다)
   g.rotation.x = -0.3; // 아래팔 방향 (figure.js 팔: 팔꿈치에서 0.3 rad 앞으로)
   g.position.set(0, -0.568, 0.08); // 손
   return g;

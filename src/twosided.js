@@ -13,6 +13,7 @@ export function splitTwoSided(mesh) {
   mesh.material = back;
   const f = new THREE.Mesh(mesh.geometry, front);
   f.position.copy(mesh.position); f.quaternion.copy(mesh.quaternion); f.scale.copy(mesh.scale);
+  f.name = mesh.name; f.userData = { ...mesh.userData }; // noGroundCheck 따위
   f.receiveShadow = mesh.receiveShadow; f.renderOrder = mesh.renderOrder; f.frustumCulled = mesh.frustumCulled; f.visible = mesh.visible;
   mesh.parent.add(f);
   m.dispose();

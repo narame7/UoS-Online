@@ -6,6 +6,7 @@
 // 좌표: 서쪽 벽(정면)의 북쪽 끝 N0 에서 남쪽으로 s, 건물 안쪽(동쪽)으로 d. 윤곽은 수치지형도 건물(약 33.4 x 40m, building_overrides split).
 //   OSM 윤곽(34 x 22.7m)은 정면이 14m 동쪽, 6~12m 남쪽이었다 (항공사진 지붕 가장자리와 서쪽 주차 길은 수치지형도와 1m 안).
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 export const MUSIC = '음악관';
@@ -666,7 +667,7 @@ export function buildMusicLawn(lawn, terrain, opts) {
     for (let i = 0; i < 10; i++) { fg.fillStyle = `rgba(255,255,255,${0.35 + (i % 3) * 0.2})`; fg.fillRect((i * 5) % 16, (i * 11) % 32, 2, 10); }
     const ft = tex(fc); ft.repeat.set(3, 1);
     const fm = new THREE.Mesh(mergeGeometries(fallG, false), new THREE.MeshStandardMaterial({ map: ft, transparent: true, opacity: 0.85, roughness: 0.2, side: THREE.DoubleSide, depthWrite: false }));
-    fm.name = '물길 물막'; fm.userData.noGroundCheck = true; group.add(fm);
+    fm.name = '물길 물막'; fm.userData.noGroundCheck = true; group.add(fm); splitTwoSided(fm); // 뒷면, 앞면 둘로 (twosided.js)
   }
   // 흰 공 조명: 단마다 몇 m 걸러 하나씩 (계단 자리 비움)
   const ballG = new THREE.SphereGeometry(0.32, 16, 10), ballM = new THREE.MeshStandardMaterial({ color: '#f4f3ee', roughness: 0.4, emissive: '#fff4d6', emissiveIntensity: 0.12 });

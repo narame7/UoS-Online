@@ -7,6 +7,7 @@
 // 높이: 아래 끝은 땅, 위 끝은 건물 받침(OSM 원래 건물, id > 0) 지붕. 열린 가장자리에는 얇은 충돌 벽을 두어
 // 떨어지거나 옆·아래에서 들어오지 않게 한다 (걸을 수 있는 면은 높이만 보고 고르기 때문).
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { brickTexture } from './stuhall.js';
 
 export const OUT_STAIRS = [
@@ -200,7 +201,7 @@ export function buildOutStairs(plans, terrain, opts = {}) {
           quad(gr, V(s0, ws, t0 + 0.08), V(s1, ws, t1 + 0.08), V(s1, ws, t1 + 0.9), V(s0, ws, t0 + 0.9));
         }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(gr, 3)); g.computeVertexNormals();
-        const m = new THREE.Mesh(g, glassRail.clone()); m.material.side = THREE.DoubleSide; m.name = `${S.name} 유리 난간`; group.add(m);
+        const m = new THREE.Mesh(g, glassRail.clone()); m.material.side = THREE.DoubleSide; m.name = `${S.name} 유리 난간`; group.add(m); splitTwoSided(m); // 뒷면, 앞면 둘로 (twosided.js)
       }
     }
     // 난간: 옆벽 위 기둥과 손잡이 (rail: false 면 낮은 벽만)
