@@ -1,5 +1,6 @@
 // 캠퍼스 세계 만들기: 지형, 바닥 그림, 건물, 나무, 물, 충돌 정보
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { FACADES, ROWS, FLOOR_V, paintFacade, townRoof } from './facades.js';
 import { buildLandscape, roadW, LANDMARKS } from './landscape.js';
@@ -1366,6 +1367,7 @@ function buildBuildings(data, terrain, opts) {
     mesh.receiveShadow = opts.shadows;
     mesh.userData.facade = !glass;
     group.add(mesh);
+    if (glass) splitTwoSided(mesh); // 뒷면, 앞면 메시 둘로 (twosided.js: 프레임마다 셰이더를 다시 고르지 않게)
   }
   const rg = new THREE.BufferGeometry();
   rg.setAttribute('position', new THREE.Float32BufferAttribute(roof.pos.take(), 3));
@@ -2538,6 +2540,18 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
   // 셈하던 값과 같다. 건물 안 것을 나중에 옮기려면 그 물체의 matrixAutoUpdate, matrixWorldAutoUpdate 를 다시 켜야 한다
   B.group.updateMatrixWorld(true);
   B.group.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
+  // 그림자 그리기: 인스턴스 메시(나무, 차, 기둥 …)와 보통 메시가 three 의 깊이 재질 하나를 같이 쓰면, 장면 차례대로 그리다 둘이
+  // 바뀔 때마다 셰이더를 다시 고른다 (프레임마다 40번 남짓). 인스턴스 메시에는 깊이 재질을 따로 준다: three 안의 것과 같은
+  // new MeshDepthMaterial() 이고, 그릴 때마다 three 가 같은 값(면, 그림, 알파 기준 …)을 넣는다. three 가 재질마다 깊이 재질을
+  // 따로 만드는 경우(그림·알파 기준, 변위, 잘라내기)는 재질마다 하나씩. 인스턴스 색이 있고 없음도 셰이더가 달라 따로
+  const instDepth = new Map();
+  scene.traverse((o) => {
+    if (!o.isInstancedMesh || !o.castShadow || o.customDepthMaterial || Array.isArray(o.material)) return;
+    const m = o.material, own = (m.clipShadows && m.clippingPlanes?.length) || (m.displacementMap && m.displacementScale !== 0) || (m.alphaMap && m.alphaTest > 0) || (m.map && m.alphaTest > 0) || m.alphaToCoverage;
+    const k = (own ? m.uuid : '') + '|' + (o.instanceColor !== null) + (o.morphTexture != null);
+    if (!instDepth.has(k)) instDepth.set(k, new THREE.MeshDepthMaterial());
+    o.customDepthMaterial = instDepth.get(k);
+  });
   let lastT = 0;
   return {
     scene, terrain, grid, colliders: B.colliders, isBlocked, waters, signSpots: SG.spots, // signSpots: 가게 간판 앞 자리 (game.js 장소)

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { meshHeight, Builder } from './paths.js';
 import { brickTexture } from './levels.js';
+import { splitTwoSided } from './twosided.js';
 
 function pointInPoly(x, z, pts) {
   let inside = false;
@@ -455,11 +456,11 @@ export function buildCourts(data, terrain, opts) {
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2f4438', roughness: 0.6, metalness: 0.3 });
   addS(solids.post, dark); addS(solids.rail, dark);
-  addS(solids.net, new THREE.MeshStandardMaterial({ color: '#1c1f22', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }), false);
+  splitTwoSided(addS(solids.net, new THREE.MeshStandardMaterial({ color: '#1c1f22', transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }), false)); // 뒷면, 앞면 둘로 (twosided.js)
   addS(solids.tape, new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.6 }), false);
   addS(solids.board, new THREE.MeshStandardMaterial({ color: '#f4f4f0', roughness: 0.4 }));
   addS(solids.rim, new THREE.MeshStandardMaterial({ color: '#d9612a', roughness: 0.5, metalness: 0.4 }), false);
-  addS(solids.fence, new THREE.MeshStandardMaterial({ map: meshTexture(), color: '#ffffff', transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.7 }), false);
+  splitTwoSided(addS(solids.fence, new THREE.MeshStandardMaterial({ map: meshTexture(), color: '#ffffff', transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.7 }), false));
   if (posts.length) {
     const pm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.04, 0.04, 3.6, 6).translate(0, 1.8, 0), dark, posts.length);
     const m = new THREE.Matrix4();
