@@ -184,8 +184,9 @@ function hashStr(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCode
 
 // ---------------------------------------------------------------- 계획 세우기
 export const LAMP_STATS = {}; // 시험용: OSM 등 세운 수·못 세운 수, 규칙으로 채운 캠퍼스 등 수
-// 다시 찾을 때 (revisit.js): 길 격자를 지은 바로 뒤 값(섬, 운동장 등을 더 칠하기 전)을 담아 두고 꺼내 쓴다. 코드·자료가 같으면 값도 같다.
-// 격자 둘(각 200만 칸)은 같은 값이 이어진 줄 길이로 접어 담는다. 담기(접기)는 불러오기가 끝난 뒤 한가할 때, 지금 값을 베껴 둔 것으로 한다
+// 다시 찾을 때 (revisit.js): 심을 자리 셈(plan: 나무·관목·가로등·벤치·안내판 자리, 다 칠한 길 격자, 가로등 셈 LAMP_STATS)을 담아 두고 꺼내 쓴다.
+// 코드·자료가 같으면 값도 같다. 격자 둘(각 200만 칸)은 같은 값이 이어진 줄 길이로 접어 담는다. 담기(접기)는 불러오기가 끝난 뒤 한가할 때,
+// 셈 바로 뒤에 베껴 둔 것으로 한다 (뒤에서 자리 값을 고쳐도 담는 값은 그대로)
 function rle(A) {
   const v = [], n = [];
   for (let i = 0; i < A.length;) { const x = A[i]; let j = i + 1; while (j < A.length && A[j] === x) j++; v.push(x); n.push(j - i); i = j; }
@@ -197,20 +198,24 @@ function unrle(R, len) {
   for (let k = 0; k < R.v.length; k++) { if (o + R.n[k] > len) return null; if (R.v[k]) A.fill(R.v[k], o, o + R.n[k]); o += R.n[k]; }
   return o === len ? A : null;
 }
-function roadMaskOf(terrain, roads, rv) {
-  const w = Math.ceil(terrain.w), d = Math.ceil(terrain.d);
-  const got = rv?.take('roadMask', (o) => {
-    if (!o || o.x0 !== terrain.x0 || o.z0 !== terrain.z0 || o.w !== w || o.d !== d) return null;
+function planOf(data, terrain, isBlocked, opts) {
+  const rv = opts.revisit, w = Math.ceil(terrain.w), d = Math.ceil(terrain.d);
+  const got = rv?.take('plan', (o) => {
+    if (!o || o.x0 !== terrain.x0 || o.z0 !== terrain.z0 || o.w !== w || o.d !== d || ![o.lamps, o.trees, o.benches, o.signs].every(Array.isArray)) return null;
     const a = unrle(o.a, w * d), s = unrle(o.s, w * d);
     if (!a || !s) return null;
-    const m = Object.create(RoadMask.prototype);
-    m.x0 = terrain.x0; m.z0 = terrain.z0; m.res = 1; m.w = w; m.d = d; m.a = a; m.s = s; // 생성자가 두는 값과 같은 차례
-    return m;
+    const mask = Object.create(RoadMask.prototype);
+    mask.x0 = terrain.x0; mask.z0 = terrain.z0; mask.res = 1; mask.w = w; mask.d = d; mask.a = a; mask.s = s; // 생성자가 두는 값과 같은 차례
+    Object.assign(LAMP_STATS, o.stats);
+    return { lamps: o.lamps, trees: o.trees, benches: o.benches, signs: o.signs, mask };
   });
   if (got) return got;
-  const m = new RoadMask(terrain, roads);
-  if (rv) { const a = m.a.slice(), s = m.s.slice(); rv.put('roadMask', () => ({ x0: m.x0, z0: m.z0, w: m.w, d: m.d, a: rle(a), s: rle(s) })); }
-  return m;
+  const P = plan(data, terrain, isBlocked, opts);
+  if (rv) {
+    const c = structuredClone({ lamps: P.lamps, trees: P.trees, benches: P.benches, signs: P.signs, stats: LAMP_STATS }), a = P.mask.a.slice(), s = P.mask.s.slice();
+    rv.put('plan', () => ({ ...c, x0: P.mask.x0, z0: P.mask.z0, w, d, a: rle(a), s: rle(s) }));
+  }
+  return P;
 }
 const LAWN_TRIES = 2.8; // 잔디 칸마다 뽑아 보는 횟수 (칸 가득 캠퍼스일 때 목표 그루 수의 배)
 function plan(data, terrain, isBlocked, opts) {
@@ -218,7 +223,7 @@ function plan(data, terrain, isBlocked, opts) {
   // 예전 한 줄 난수(rng(2026))는 길 하나만 바뀌어도 그 뒤 뽑기가 모두 밀려 캠퍼스 곳곳 나무가 다시 섞였다
   const seed = (...a) => rng(hashStr(a.join('|')));
   const key = (pts) => pts[0].join(',') + '>' + pts[pts.length - 1].join(',');
-  const mask = roadMaskOf(terrain, data.roads, opts.revisit);
+  const mask = new RoadMask(terrain, data.roads);
   for (const I of data.islands || []) { mask.fillPoly(I.pts); for (const f of I.flares || []) mask.fillPoly(f.pts); } // 차로 사이 섬과 틈 채움도 차도
   // 운동장, 코트, 주차장, 놀이터(모두 캠퍼스 밖)에는 나무와 시설을 두지 않는다
   for (const a of data.areas) if (a.t === 'leisure=pitch' || a.t === 'leisure=track' || a.t === 'leisure=stadium' || a.t === 'amenity=parking' || a.t === 'leisure=playground') mask.fillPoly(a.pts);
@@ -721,7 +726,7 @@ function bannerCloths(w, h, dx, y, lamps, terrain, opts, ang) {
 }
 
 export function buildLandscape(data, terrain, isBlocked, opts) {
-  const P = plan(data, terrain, isBlocked, opts);
+  const P = planOf(data, terrain, isBlocked, opts);
   const group = new THREE.Group();
   const T = buildTreeMeshes(P.trees, terrain, opts);
   T.group.name = '나무'; // 배봉산 정상 연출이 보는 쪽 나무를 잠깐 치울 때 찾는다 (seoulview.js clearView)
