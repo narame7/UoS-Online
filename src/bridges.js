@@ -7,7 +7,7 @@
 // 둥근 머리 기둥, 위아래 가로대, 촘촘한 세로살). 울타리는 다른 길이 갈라지는 곳과 다리 끝에서 끊는다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { boxRec, expandBoxRecs } from './boxni.js';
+import { boxRec, boxXRec, expandBoxRecs } from './boxni.js';
 import { meshHeight } from './paths.js';
 import { polyBox, inBox } from './pip.js';
 
@@ -33,17 +33,15 @@ function resample(pts, step) {
   return out;
 }
 
-// 두 점 사이 네모 막대 (a, b: [x, y, z])
-const _m = new THREE.Matrix4(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+// 두 점 사이 네모 막대 (a, b: [x, y, z]). 모두 add() 에서 펼쳐 합치니 표시(boxXRec)만 넣는다: 합칠 때 이어진 상자들과 한 배열에 적는다.
+// BoxGeometry(sx, sy, L) → applyMatrix4(lookAt 행렬) → translate(가운데) 를 펼친 것과 같은 값 (translate 는 makeTranslation 행렬을 먹인다)
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 function beam(a, b, sx, sy) {
   _a.set(...a); _b.set(...b);
   const L = _a.distanceTo(_b);
-  const g = new THREE.BoxGeometry(sx, sy, L);
   const up = Math.abs(_b.x - _a.x) + Math.abs(_b.z - _a.z) < 1e-4 ? new THREE.Vector3(1, 0, 0) : _up;
-  _m.lookAt(_a, _b, up);
-  g.applyMatrix4(_m);
-  g.translate((_a.x + _b.x) / 2, (_a.y + _b.y) / 2, (_a.z + _b.z) / 2);
-  return g;
+  const m = new THREE.Matrix4().lookAt(_a, _b, up); // lookAt 은 돌림 칸만 쓴다 (예전에 함께 쓰던 행렬도 다른 칸은 늘 단위 행렬 값)
+  return boxXRec(sx, sy, L, [m, new THREE.Matrix4().makeTranslation((_a.x + _b.x) / 2, (_a.y + _b.y) / 2, (_a.z + _b.z) / 2)]);
 }
 // 기둥 상자: 모두 add() 에서 펼쳐 합치니 표시만 넣어 두고 add() 에서 이어진 기둥을 한 배열에 바로 적는다 (boxni.js expandBoxRecs, 같은 값)
 const post = (x, y0, y1, z, s) => boxRec(s, y1 - y0, s, x, (y0 + y1) / 2, z);
