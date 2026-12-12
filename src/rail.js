@@ -199,29 +199,38 @@ function sleeperTexture() {
 // 긴 띠/면을 모으는 도구
 const QUAD_UV = [[0, 0], [1, 0], [1, 1], [0, 1]];
 class Buf {
-  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.i = []; }
+  // 값을 처음부터 Float32 배열(색인은 Uint32)에 적는다: 예전엔 JS 배열에 쌓고 geo() 에서 Float32 로 바꿨다 (반올림은 같은 한 번이라 값이 같다)
+  constructor() { this.P = new Float32Array(3 << 12); this.N = new Float32Array(3 << 12); this.T = new Float32Array(2 << 12); this.C = new Float32Array(3 << 12); this.I = new Uint32Array(3 << 11); this.np = 0; this.nt = 0; this.nc = 0; this.ni = 0; }
   // 꼭짓점 a, b, c, d ([x, y, z]), uv 넷 ([u, v]), col [r, g, b]. 펼쳐 넣기(...)와 임시 배열 없이 같은 차례로 바로 넣는다
   quad(a, b, c, d, uv = QUAD_UV, col = null) {
-    const k = this.p.length / 3;
+    const k = this.np / 3;
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz) || 1;
     nx /= L; ny /= L; nz /= L;
-    this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
-    this.n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
-    this.uv.push(uv[0][0], uv[0][1], uv[1][0], uv[1][1], uv[2][0], uv[2][1], uv[3][0], uv[3][1]);
-    if (col) this.c.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
-    this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
+    this.P = grow(this.P, this.np, 12); this.N = grow(this.N, this.np, 12); this.T = grow(this.T, this.nt, 8); this.I = grow(this.I, this.ni, 6);
+    const P = this.P, N = this.N, T = this.T, I = this.I, o = this.np, t = this.nt, j = this.ni;
+    P[o] = a[0]; P[o + 1] = a[1]; P[o + 2] = a[2]; P[o + 3] = b[0]; P[o + 4] = b[1]; P[o + 5] = b[2];
+    P[o + 6] = c[0]; P[o + 7] = c[1]; P[o + 8] = c[2]; P[o + 9] = d[0]; P[o + 10] = d[1]; P[o + 11] = d[2];
+    for (let q = o; q < o + 12; q += 3) { N[q] = nx; N[q + 1] = ny; N[q + 2] = nz; }
+    T[t] = uv[0][0]; T[t + 1] = uv[0][1]; T[t + 2] = uv[1][0]; T[t + 3] = uv[1][1]; T[t + 4] = uv[2][0]; T[t + 5] = uv[2][1]; T[t + 6] = uv[3][0]; T[t + 7] = uv[3][1];
+    if (col) { this.C = grow(this.C, this.nc, 12); const C = this.C; for (let q = this.nc; q < this.nc + 12; q += 3) { C[q] = col[0]; C[q + 1] = col[1]; C[q + 2] = col[2]; } this.nc += 12; }
+    I[j] = k; I[j + 1] = k + 1; I[j + 2] = k + 2; I[j + 3] = k; I[j + 4] = k + 2; I[j + 5] = k + 3;
+    this.np += 12; this.nt += 8; this.ni += 6;
   }
   geo() {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    if (this.c.length) g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
-    g.setIndex(this.i);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.P.subarray(0, this.np), 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.N.subarray(0, this.np), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.T.subarray(0, this.nt), 2));
+    if (this.nc) g.setAttribute('color', new THREE.Float32BufferAttribute(this.C.subarray(0, this.nc), 3));
+    // setIndex(JS 배열) 과 같은 고르기: 65535 이상인 색인이 있으면 Uint32, 아니면 Uint16
+    const I = this.I.subarray(0, this.ni); let big = false;
+    for (let i = I.length - 1; i >= 0; --i) if (I[i] >= 65535) { big = true; break; }
+    g.setIndex(new (big ? THREE.Uint32BufferAttribute : THREE.Uint16BufferAttribute)(I, 1));
     return g;
   }
 }
+const grow = (A, used, k) => { if (used + k <= A.length) return A; const B = new A.constructor(Math.max(A.length * 2, used + k)); B.set(A.subarray(0, used)); return B; };
 
 // 다각형을 d 만큼 안쪽(음수) / 바깥(양수)으로
 function offsetPoly(pts, d) {
