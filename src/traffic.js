@@ -181,6 +181,10 @@ export function buildTraffic(data, world, opts = {}) {
   const update = (dt, who) => {
     dt = Math.min(dt, 0.1);
     const P = peds();
+    // 걷는 사람은 10m 칸에 나눠 두고 차마다 둘레 칸만 본다 (예전엔 차마다 사람 수백 명을 다 훑어 이 함수 시간의 2/3 를 썼다).
+    // 칸은 ±10.5m 로 넉넉히 보고 고르는 판정(10m 안)은 그대로라 보는 사람이 같다. gap 은 가장 작은 값이라 보는 차례와 상관없다
+    const PG = new Map(), cell = (v) => Math.floor(v / 10);
+    for (const p of P) if (p.on && Math.abs(p.x) < 2e6 && Math.abs(p.z) < 2e6) { const k = cell(p.x) * 1e6 + cell(p.z), b = PG.get(k); if (b) b.push(p); else PG.set(k, [p]); }
     for (const c of cars) {
       if (c.wait > 0) { c.wait -= dt; c.v = 0; }
       else {
@@ -196,7 +200,12 @@ export function buildTraffic(data, world, opts = {}) {
         }
         const look = (px, pz) => { const dx = px - c.x, dz = pz - c.z, f = dx * fx + dz * fz; const hl = c.hl || 2.4; if (f > 0 && f < 6.6 + hl && Math.abs(dx * fz - dz * fx) < 1.7) gap = Math.min(gap, f - hl - 0.8); };
         if (who && !c.hidden) look(who.x, who.z);
-        if (!c.hidden) for (const p of P) if (p.on && Math.abs(p.x - c.x) < 10 && Math.abs(p.z - c.z) < 10) look(p.x, p.z);
+        if (c.hidden) { /* 지하 통로 안 */ } else if (Math.abs(c.x) < 1e6 && Math.abs(c.z) < 1e6) {
+          for (let i = cell(c.x - 10.5), i1 = cell(c.x + 10.5); i <= i1; i++) for (let j = cell(c.z - 10.5), j1 = cell(c.z + 10.5); j <= j1; j++) {
+            const b = PG.get(i * 1e6 + j);
+            if (b) for (const p of b) if (Math.abs(p.x - c.x) < 10 && Math.abs(p.z - c.z) < 10) look(p.x, p.z);
+          }
+        } else for (const p of P) if (p.on && Math.abs(p.x - c.x) < 10 && Math.abs(p.z - c.z) < 10) look(p.x, p.z);
         let want = Math.min(c.vmax, Math.max(0, gap) * 0.9);
         // 신호: 빨강이면 정지선 앞에 선다. 노랑은 멈출 수 있을 만큼 떨어져 있을 때만.
         // 토막 끝이 45m 안이면 다음 토막을 미리 골라 그 토막의 정지선도 본다 (토막 들머리 바로 뒤 정지선에 못 서고 지나가지 않게)
