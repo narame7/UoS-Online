@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { BoxRunNI } from './boxni.js';
 import { HAWK, HAWK_ASPECT } from './hawk.js';
-import { paintIvy } from './ivypaint.js';
+import { paintIvy, ivySize, ivyJobStrokes } from './ivypaint.js';
 import { paintJob } from './paintjobs.js';
 import { PAINT, wallTextSize, drawWallText } from './walltextpaint.js';
 
@@ -225,47 +225,18 @@ function lookIvy(m) {
   if (L) { m.color.set(L[0]); m.alphaTest = L[1]; m.needsUpdate = true; }
 }
 
+// 담쟁이 판 그림 캔버스 둘 (잎, 줄기). 줄기·잎 자리 셈(ivyStrokes)과 그리기는 그림 일꾼이 한다 (ivyPaintJob, ivypaint.js).
+// hole: 잎·줄기를 두지 않는 자리 (ivyHoleFn 이 읽는 값: 함수가 아니라 일꾼에게 보낼 수 있다)
 function ivyCanvases(wm, hm, seed, hole, flat) {
-  const ppm = Math.min(36, 1400 / Math.max(wm, hm));
-  const W = Math.max(8, Math.round(wm * ppm)), H = Math.max(8, Math.round(hm * ppm));
+  const { W, H } = ivySize(wm, hm);
   const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const leaf = mk(), stem = mk();
-  let t = (seed % 233280) + 1;
-  const r = () => (t = (t * 9301 + 49297) % 233280) / 233280;
-  const X = (x) => x * ppm, Y = (y) => H - y * ppm;
-  // 붓질은 적기만 하고 (S 줄기, L 잎) 그리기는 그림 일꾼이 한다 (ivyPaintJob). 적는 순서·값은 예전에 바로 그리던 것과 같다
-  const S = [], L = [];
-  const leaves = [];
-  const grow = (x, y, top, dx, w, depth) => {
-    while (y < top) {
-      const nx = x + dx * 0.12 + (r() - 0.5) * 0.16, ny = y + 0.09 + r() * 0.07;
-      if (nx < 0 || nx > wm) return;
-      if (!hole(nx, ny)) S.push(Math.max(1, w * ppm), X(x), Y(y), X(nx), Y(ny));
-      x = nx; y = ny;
-      const dens = 1 - 0.55 * Math.pow(y / top, 2);
-      for (let q = 0; q < 10; q++) if (r() < dens) leaves.push(x + (r() - 0.5) * 0.9, y + (r() - 0.35) * 0.6); // 잎 자리는 x, y 를 이어 적는다 (잎마다 배열을 만들지 않게)
-      if (depth < 3 && r() < 0.05) grow(x, y, Math.min(top, y + 0.8 + r() * 2.4), (r() < 0.5 ? -1 : 1) * (0.7 + r() * 0.8), w * 0.7, depth + 1);
-    }
-  };
-  const n = Math.max(2, Math.round(wm / 0.75));
-  for (let k = 0; k < n; k++) {
-    const x = (k + 0.15 + r() * 0.7) * wm / n;
-    const e = flat ? 1 : Math.pow(Math.sin(Math.PI * Math.min(0.98, Math.max(0.02, x / wm))), 0.5);
-    const top = hm * (flat ? 0.82 + r() * 0.18 : (0.3 + 0.7 * e) * (0.72 + r() * 0.28));
-    grow(x, 0, top, (r() - 0.5) * 0.4, 0.04, 0);
-  }
-  for (let i = 0; i < leaves.length; i += 2) {
-    const x = leaves[i], y = leaves[i + 1];
-    if (x < 0 || x > wm || y < 0 || y > hm || hole(x, y)) continue;
-    const g = (165 + r() * 90) | 0, a = 0.4 + r() * 0.6, sz = (0.09 + r() * 0.09) * ppm, ang = r() * Math.PI;
-    L.push(X(x), Y(y), sz, ang, g, a);
-  }
-  return { leaf, stem, job: { W, H, S: new Float64Array(S), L: new Float64Array(L) } }; // 같은 값 (from 은 하나씩 돌며 옮겨 느렸다)
+  return { leaf, stem, job: { wm, hm, seed, hole, flat } };
 }
 
 // 담쟁이 그림은 그림 일꾼이 그린다 (paintjobs.js). 일꾼을 못 쓰면 여기서 바로 그린다
 function ivyPaintJob(leaf, stem, job, texs) {
-  paintJob('ivy', job, [leaf, stem], texs, () => paintIvy(stem.getContext('2d'), leaf.getContext('2d'), job.S, job.L));
+  paintJob('ivy', job, [leaf, stem], texs, () => { const { S, L } = ivyJobStrokes(job); paintIvy(stem.getContext('2d'), leaf.getContext('2d'), S, L); });
 }
 
 // 태양광 그늘 루버 (b.louvers { faces, from, d, pitch, frame }): 면 앞 쇠 틀에 층마다 기울여 단 태양광판 두 줄 (100주년기념관 나동 남쪽 면,
@@ -630,7 +601,7 @@ function artHoles(b, pts, W, base, s0, y0) {
     const cell = W.len * (w.to - w.from) / w.cols, ww = w.w ?? cell - 0.12; // 칸마다 낱개 창 (buildWallArt 의 cols 와 같게)
     for (let k = 0; k < w.cols; k++) { const s = W.len * w.from + cell * (k + 0.5); R.push([s - ww / 2 - 0.1, s + ww / 2 + 0.1, base + w.y0 - 0.1, base + w.y1 + 0.1]); }
   }
-  return (s, y) => R.some(([a, c, d, e]) => s0 + s > a && s0 + s < c && y0 + y > d && y0 + y < e);
+  return { kind: 'art', R, s0, y0 }; // ivyHoleFn (ivypaint.js)
 }
 
 export function buildIvy(b, pts, base, opts, holeOf, top) {
@@ -642,7 +613,7 @@ export function buildIvy(b, pts, base, opts, holeOf, top) {
     const s0 = W.len * v.from, s1 = W.len * v.to;
     const y0 = base + (v.y0 ?? Math.min(b.y0, base) - base - 0.3), y1 = v.y1 === 'top' ? top - 0.15 : base + v.y1; // 'top': 처마(벽 위 끝)까지
     // holes: false = 창이 없는 면(외관 그림과 달리 사진에서 민벽). 'art' = 외관 그림 창 대신 이 면에 따로 그린 창(b.windows) 자리만 비운다 (민벽 + 사진 창)
-    const hole = v.holes === 'art' ? artHoles(b, pts, W, base, s0, y0) : holeOf && v.holes !== false ? holeOf(W, s0, y0) : () => false;
+    const hole = v.holes === 'art' ? artHoles(b, pts, W, base, s0, y0) : holeOf && v.holes !== false ? holeOf(W, s0, y0) : null; // 빈 자리 값 (ivyHoleFn)
     const { leaf, stem, job } = ivyCanvases(s1 - s0, y1 - y0, (Math.abs(b.id) * 31 + k * 977) >>> 0, hole, v.top === 'flat');
     const texs = [];
     for (const [cv, off, isLeaf] of [[stem, 0.05 + (v.out ?? 0), false], [leaf, 0.08 + (v.out ?? 0), true]]) { // out: 앞으로 내민 기둥(frame3d) 앞에

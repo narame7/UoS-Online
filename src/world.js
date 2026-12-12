@@ -853,36 +853,13 @@ function siteHeights(data, terrain) {
 }
 
 // 담쟁이가 비워 둘 창 자리 (facades.js paintFloor 의 창 배치를 그대로 따른다). 벽 W(wallOf), 판 왼쪽 아래 (s0, y0) 기준
-const GLASSY = new Set(['glass', 'curtain', 'fins', 'shop', 'pilotis', 'arcade', 'grid']);
 function ivyHoles(S, pts, bay, uOff, base, fh, n, F3) { // F3: frame3d 가 있으면 유리 면이라도 내민 기둥·층 띠 앞에는 잎
-  const kindOf = (f) => (f === 0 && S.ground && S.ground !== 'same' ? S.ground : f === n - 1 && S.top && S.top !== 'same' ? S.top : S.win);
-  const winH = S.winH ?? 0.5, v1 = 1 - (1 - winH) * 0.42, v0 = v1 - winH;
-  const cells = (w) => { // 칸(bay) 안 창 [시작, 끝] 비율
-    if (w === 'ribbon') return [[0, 1]];
-    const per = w === 'pair' ? 2 : w === 'slit' ? (S.split || 4) : 1, cw = 128 / per, out = [];
-    const ww = w === 'slit' ? cw * 0.42 * (S.winW ?? 1) * 2 : cw * (S.winW ?? 0.5) * (w === 'pair' ? 1.6 : 1), w2 = Math.min(ww, cw - 4);
-    for (let k = 0; k < per; k++) out.push([(k * cw + (cw - w2) / 2) / 128, (k * cw + (cw + w2) / 2) / 128]);
-    return out;
-  };
-  const mh = 0.02 / bay, mv = 0.02 / fh; // 잎은 창틀 바로 옆까지
+  // 셈은 그림 일꾼에서 한다 (ivypaint.js ivyHoleFn 'facade'): 여기서는 그 셈에 쓸 값만 모은다
+  const st = { ground: S.ground, top: S.top, win: S.win, winH: S.winH, split: S.split, winW: S.winW }, f3 = F3 ? { pw: F3.pw, slab: F3.slab } : null;
   return (W, s0, y0) => {
     let start = 0;
     for (let k = 0; k < W.i; k++) { const [a, c] = [pts[k], pts[(k + 1) % pts.length]]; start += Math.hypot(c[0] - a[0], c[1] - a[1]); }
-    return (s, y) => {
-      const yy = y0 + y - base, f = Math.floor(yy / fh);
-      if (f < 0 || f >= n) return false;
-      const w = kindOf(f);
-      if (w === 'none' || w === 'solid' || w === 'blank') return false;
-      const tv = yy / fh - f;
-      if (F3 && (w === 'grid' || w === 'arcade')) { // 기둥은 둘레 길이 bay 배수 자리 (frame3d 와 같게)
-        const q = (start + W.len - (s0 + s)) / bay, fq = q - Math.floor(q), pf = ((F3.pw ?? 0.5) / 2 + 0.12) / bay, sl = ((F3.slab ?? 0.3) / 2 + 0.08) / fh;
-        return !(fq < pf || fq > 1 - pf || tv < sl || tv > 1 - sl);
-      }
-      if (GLASSY.has(w)) return true;
-      if (tv < v0 - mv || tv > v1 + mv) return false;
-      const q = (start + W.len - (s0 + s)) / bay + uOff, fr = q - Math.floor(q);
-      return cells(w).some(([a, c]) => fr > a - mh && fr < c + mh);
-    };
+    return { kind: 'facade', S: st, bay, uOff, base, fh, n, F3: f3, start, len: W.len, s0, y0 };
   };
 }
 

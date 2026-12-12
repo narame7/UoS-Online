@@ -1,6 +1,6 @@
 // 그림 일꾼: 화면 쪽이 보낸 그림 일(담쟁이 잎 자리, 외관 항목, 현수막 글, 가게 간판 글)을 OffscreenCanvas 에 그려 그림(ImageBitmap)으로 돌려준다 (paintjobs.js).
 // 담쟁이 잎 수만 개(0.3초 남짓), 건물 외관 70장을 그리는 동안 화면 쪽은 건물·길을 짓는다
-import { paintIvy } from './ivypaint.js';
+import { paintIvy, ivyJobStrokes } from './ivypaint.js';
 import { drawFacade } from './facadepaint.js';
 import { drawBanners } from './bannerpaint.js';
 import { drawSigns } from './signpaint.js';
@@ -11,7 +11,7 @@ self.onmessage = (e) => {
   const { id, kind, job, sizes } = e.data;
   try {
     const cs = sizes.map(([w, h]) => new OffscreenCanvas(w, h)), gs = cs.map((c) => c.getContext('2d'));
-    if (kind === 'ivy') paintIvy(gs[1], gs[0], job.S, job.L); // 캔버스 순서: 잎, 줄기
+    if (kind === 'ivy') { const { S, L } = ivyJobStrokes(job); paintIvy(gs[1], gs[0], S, L); } // 캔버스 순서: 잎, 줄기. 줄기·잎 자리도 여기서 셈한다
     else if (kind === 'facade') drawFacade(gs[0], gs[1], job.spec, job.seed, job.scale); // 캔버스 순서: 낮, 밤 불빛
     else if (kind === 'banners') drawBanners(gs[0]); // 현수막 글 모음
     else if (kind === 'signs') drawSigns(gs[0], job); // 동네 가게 간판 글 모음
