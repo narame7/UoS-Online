@@ -136,14 +136,27 @@ export class Catalog {
       if (!D) continue;
       for (const c of D.courses) if ((c[4] & semBit) && c[3] <= (s.dept === '자유전공학부' ? 1 : 2) && !me?.courses.some((m) => m[0] === c[0])) add(out.other, c, 'other', dn);
     }
-    for (const g of this.data.general) {
-      if (!(g[4] & semBit)) continue;
-      add(out.general, g, 'general', null, 1);
-      if (g[6]) add(out.general, g, 'general', null, 2); // 교양필수는 분반 둘
-    }
+    // 교양: 학기마다 한 번 만들어 정렬해 둔 것(generalFor)을 새 꼴로 베낀다. 전공·다른 학과 과목과 분반 번호가 같으면 예전처럼 뺀다
+    // (정렬은 안정 정렬이라 빼고 정렬하나 정렬하고 빼나 차례가 같다). 과목 갈래는 영역이 없을 때만 학과 주전공을 따르므로 그때만 다시 고른다
+    for (const t of this.generalFor(term)) if (!seen.has(t.key)) out.general.push({ ...t, days: t.days.map((x) => ({ ...x })), subj: t.area ? t.subj : subjOf(t.name, majors, t.area) });
     out.major.sort((a, b) => a.yr - b.yr || (a.kind === '전필' ? -1 : 1) - (b.kind === '전필' ? -1 : 1));
-    out.general.sort((a, b) => b.kind.localeCompare(a.kind) || a.area.localeCompare(b.area));
     return out;
+  }
+  // 이번 학기 교양 분반 (학과와 상관없음). 예전엔 학과(39곳)마다 교양 300과목을 새로 만들고 정렬했다 (불러올 때 두 학기 78번)
+  generalFor(term) {
+    const G = (this.genTerm ||= new Map());
+    if (!G.has(term)) {
+      const semBit = term % 2 === 0 ? 1 : 2, list = [], seen = new Set();
+      const add = (raw, sec) => { const sx = this.section(raw, 'general', term, sec, null, null); if (!seen.has(sx.key)) { seen.add(sx.key); list.push(sx); } };
+      for (const g of this.data.general) {
+        if (!(g[4] & semBit)) continue;
+        add(g, 1);
+        if (g[6]) add(g, 2); // 교양필수는 분반 둘
+      }
+      list.sort((a, b) => b.kind.localeCompare(a.kind) || a.area.localeCompare(b.area));
+      G.set(term, list);
+    }
+    return G.get(term);
   }
 
   // 학기당 최대 학점과 까닭
