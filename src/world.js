@@ -884,7 +884,7 @@ class GrowF32 {
 function buildBuildings(data, terrain, opts) {
   const parts = {}; // 외관 이름 -> 벽 정점
   const specs = {};
-  const roof = { pos: [], nor: [], col: [] };
+  const roof = { pos: new GrowF32(3 << 14), nor: new GrowF32(3 << 14), col: new GrowF32(3 << 14) }; // 지붕 면도 처음부터 Float32 배열에 (예전엔 보통 배열에 쌓고 끝에 옮겼다, 반올림은 같은 한 번)
   const colliders = [], labels = [], domes = [], arts = [];
   const tint = new THREE.Color(), rc = new THREE.Color();
   // 외관 벽 정점은 처음부터 Float32 배열에 적는다: 보통 배열에 push 하고 다 쌓은 뒤 Float32 로 옮기는 데 0.3초 남짓 걸렸다 (적는 값의 반올림은 같다)
@@ -1379,9 +1379,9 @@ function buildBuildings(data, terrain, opts) {
     group.add(mesh);
   }
   const rg = new THREE.BufferGeometry();
-  rg.setAttribute('position', new THREE.Float32BufferAttribute(roof.pos, 3));
-  rg.setAttribute('normal', new THREE.Float32BufferAttribute(roof.nor, 3));
-  rg.setAttribute('color', new THREE.Float32BufferAttribute(roof.col, 3));
+  rg.setAttribute('position', new THREE.Float32BufferAttribute(roof.pos.take(), 3));
+  rg.setAttribute('normal', new THREE.Float32BufferAttribute(roof.nor.take(), 3));
+  rg.setAttribute('color', new THREE.Float32BufferAttribute(roof.col.take(), 3));
   const roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide });
   // 눈 오는 날엔 위를 보는 지붕 면이 하얘진다
   roofMat.onBeforeCompile = (sh) => {
