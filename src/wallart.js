@@ -204,6 +204,22 @@ export function buildWallArt(b, pts, base, fh, opts = {}) {
     group.add(pm);
     if (m.kind === 'hawk') { pm.name = 'hawk-mural'; pm.userData.n = W.n; } // 이루매 벽화: 올려다보면 날아오른다 (campus_fun.js, 사용자 2026-12-09)
   }
+  // 같은 재질·같은 꼴 판은 한 메시로 합친다: 창마다 틀·유리가 따로 메시라 창 많은 건물 하나를 프레임마다 500번 넘게 그렸다.
+  // 판은 모두 세계 좌표 그대로(단위 행렬)라 꼭짓점 값이 같다. 비치는 재질(벽 그림)과 이름 붙인 판(hawk-mural)은 따로 둔다
+  const same = new Map();
+  for (const m of group.children) {
+    if (!m.isMesh || m.name || m.material.transparent) continue;
+    const g = m.geometry, k = m.material.uuid + '|' + Object.keys(g.attributes).sort().join() + (g.index ? '+i' : '') + '|' + m.receiveShadow + m.castShadow;
+    if (!same.has(k)) same.set(k, []);
+    same.get(k).push(m);
+  }
+  for (const L of same.values()) {
+    const g = L.length > 1 && mergeGeometries(L.map((m) => m.geometry));
+    if (!g) continue;
+    const one = new THREE.Mesh(g, L[0].material); one.receiveShadow = L[0].receiveShadow; one.castShadow = L[0].castShadow;
+    for (const m of L) group.remove(m);
+    group.add(one);
+  }
   return group;
 }
 
