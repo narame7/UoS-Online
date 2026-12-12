@@ -6,7 +6,7 @@ import { buildLandscape, roadW, LANDMARKS } from './landscape.js';
 import { buildPaths, paverPattern, meshHeight } from './paths.js';
 import { openRevisit } from './revisit.js';
 import { paintReady, paintJob } from './paintjobs.js';
-import { Brush, drawBrush } from './groundpaint.js';
+import { Brush, drawBrush } from './brush.js';
 import { planGates, buildGates } from './gates.js';
 import { grassTint } from './season.js';
 import { planEntrances, entranceWalks, buildEntrances, surfaceHeight, LOOKS } from './entrances.js';
@@ -255,10 +255,11 @@ function runsOutside(P, inside) {
   return runs;
 }
 
+const mkCanvas = (w, h) => { const t = document.createElement('canvas'); t.width = w; t.height = h; return t; }; // drawBrush 무늬 캔버스
 function paintGround(data, rect, size) {
   const c = document.createElement('canvas'); c.width = c.height = size;
   const mc = document.createElement('canvas'); mc.width = mc.height = size / 2;
-  // 붓질은 적기만 하고 (Brush) 그리기는 그림 일꾼이 한다 (groundpaint.js, 맨 끝 paintJob). 적는 차례·값은 예전에 바로 그리던 것과 같다
+  // 붓질은 적기만 하고 (Brush) 그리기는 그림 일꾼이 한다 (brush.js, 맨 끝 paintJob). 적는 차례·값은 예전에 바로 그리던 것과 같다
   const g = new Brush(), gm = new Brush();
   const sx = size / rect.w, sz = size / rect.d;
   const X = (x) => (x - rect.x0) * sx, Z = (z) => (z - rect.z0) * sz;
@@ -424,9 +425,8 @@ function paintGround(data, rect, size) {
   g.globalAlpha = 1;
   g.globalCompositeOperation = 'source-over';
   // texs: 이 그림으로 만든 텍스처 (groundMaterial 이 넣는다: 그림을 다 받으면 다시 올린다)
-  const texs = [], job = { g: g.pack(), m: gm.pack() };
-  const mk = (w, h) => { const t = document.createElement('canvas'); t.width = w; t.height = h; return t; };
-  paintJob('ground', job, [c, mc], texs, () => { drawBrush(c.getContext('2d'), job.g, mk); drawBrush(mc.getContext('2d'), job.m, mk); });
+  const texs = [], job = { b: [g.pack(), gm.pack()] };
+  paintJob('brush', job, [c, mc], texs, () => { drawBrush(c.getContext('2d'), job.b[0], mkCanvas); drawBrush(mc.getContext('2d'), job.b[1], mkCanvas); });
   return { canvas: c, mask: mc, texs };
 }
 

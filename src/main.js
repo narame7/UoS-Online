@@ -71,6 +71,9 @@ async function boot() {
     low, shadows: !low, msaa: !low,
     groundSize: low || maxTex < 4096 ? 2048 : 4096,
     anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    // 처음 칠할 잎 그림 계절 (trees.js): 타이틀 화면은 저장을 불러오기 전이라 늘 벚꽃 철이다 (아래 applySeason).
+    // 같은 계절로 지어 두면 첫 화면에서 잎 그림을 다시 칠하지 않는다 (예전엔 여름으로 칠한 뒤 첫 화면에서 벚꽃으로 다시 칠했다)
+    season: 'blossom',
   };
   const world = await buildWorld(data, opts, progress);
 

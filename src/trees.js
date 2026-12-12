@@ -6,6 +6,8 @@
 // 판의 법선을 수관 바깥쪽으로 맞춰 부드럽게 빛을 받게 한다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+import { Brush, drawBrush } from './brush.js';
+import { paintJob } from './paintjobs.js';
 
 function rng(seed) {
   let s = (seed >>> 0) || 1;
@@ -20,13 +22,15 @@ function hsl(h, s, l) { return `hsl(${h},${s}%,${l}%)`; }
 
 function makeAtlas() {
   const c = document.createElement('canvas'); c.width = CELL * COLS; c.height = CELL * ROWS;
-  const g = c.getContext('2d');
+  const ctx = c.getContext('2d');
+  let g = ctx; // 붓: 처음 그림은 Brush 에 적어 그림 일꾼이 그린다 (brush.js). 놀이 중 계절을 바꿀 때는 바로 그린다
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   const cellXY = (k) => [(k % COLS) * CELL, Math.floor(k / COLS) * CELL];
 
-  const paint = (season) => {
+  const paint = (season, viaWorker = false) => {
+    g = viaWorker ? new Brush() : ctx;
     g.clearRect(0, 0, c.width, c.height);
     const r = rng(77);
     const pick = (list) => list[Math.floor(r() * list.length)];
@@ -245,6 +249,10 @@ function makeAtlas() {
       }[S];
       const palm = (R) => { g.beginPath(); for (let p = 0; p < 10; p++) { const a = -Math.PI / 2 + p * Math.PI / 5, q = p % 2 ? R * 0.42 : R; g.lineTo(Math.cos(a) * q, Math.sin(a) * q); } g.closePath(); g.fill(); };
       if (col) cluster(k, 1250, (lit) => { g.fillStyle = col(lit); palm(6 + r() * 2.5); }, 0.78, { late: 0.25, blossom: 0.55 }[S] ?? 1);
+    }
+    if (g !== ctx) { // 빈 캔버스에 받는다 (처음 그림만 일꾼에게: 이미 그린 캔버스에 받으면 옛 그림 위에 겹친다)
+      const job = { b: [g.pack()] }; g = ctx;
+      paintJob('brush', job, [c], [tex], () => drawBrush(ctx, job.b[0], (w, h) => { const t = document.createElement('canvas'); t.width = w; t.height = h; return t; }));
     }
     tex.needsUpdate = true;
   };
@@ -610,7 +618,7 @@ function fadeOnly(m, snowU) {
 export function buildTreeMeshes(plan, terrain, opts) {
   const time = { value: 0 };
   const atlasObj = makeAtlas();
-  atlasObj.paint(opts.season || 'summer');
+  atlasObj.paint(opts.season || 'summer', true);
   const atlas = atlasObj.tex;
   const S = makeSpecies(opts.low);
   const SH = makeShrubs();
