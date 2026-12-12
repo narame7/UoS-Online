@@ -158,10 +158,22 @@ export function planDecks(data, terrain) {
     }
     if (cross.length) {
       const N = Math.ceil(shi - slo), up = new Float32Array(N + 1);
+      // 자리 sk 마다 모든 철길 점의 고깔 높이 중 가장 큰 값. 점을 s 차례로 세워 두고 sk 에서 가까운 점부터 양쪽으로 보다가,
+      // RAMP·거리만으로도 가장 높은 need 조차 지금 u 를 (1e-6 여유를 두고) 넘을 수 없으면 그쪽은 멈춘다. 본 점의 셈은 예전 식 그대로라
+      // 가장 큰 값이 같다 (Math.max 는 차례와 상관없다). 수가 아닌 값이 있으면 예전처럼 다 본다. 청량리역 고가는 점이 수천 개다
+      const ord = cross.map((_, i) => i).sort((p, q) => cross[p].s - cross[q].s);
+      const CS = Float64Array.from(ord, (i) => cross[i].s), CN = Float64Array.from(ord, (i) => cross[i].need);
+      let needMax = -Infinity, fin = true;
+      for (let i = 0; i < CS.length; i++) { needMax = Math.max(needMax, CN[i]); if (!Number.isFinite(CS[i]) || !Number.isFinite(CN[i])) fin = false; }
       for (let k = 0; k <= N; k++) {
         const sk = slo + k, base = deckH(D, sk, (tmin + tmax) / 2);
         let u = 0;
-        for (const c of cross) u = Math.max(u, c.need - RAMP * Math.abs(sk - c.s) - base);
+        if (fin && Number.isFinite(base)) {
+          const lim = needMax - base + 1e-6;
+          let lo = 0, hi = CS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (CS[m] < sk) lo = m + 1; else hi = m; }
+          for (let i = lo; i < CS.length && RAMP * (CS[i] - sk) <= lim - u; i++) u = Math.max(u, CN[i] - RAMP * Math.abs(sk - CS[i]) - base);
+          for (let i = lo - 1; i >= 0 && RAMP * (sk - CS[i]) <= lim - u; i--) u = Math.max(u, CN[i] - RAMP * Math.abs(sk - CS[i]) - base);
+        } else for (const c of cross) u = Math.max(u, c.need - RAMP * Math.abs(sk - c.s) - base);
         up[k] = Math.max(0, Math.min(u, RAMP * (sk - slo), RAMP * (shi - sk)));
       }
       // 철길이 여러 가닥이면 가닥마다 RAMP 경사 고깔을 겹친 꼴이라 가닥 사이가 0.1 ~ 0.3m 씩 꺼져 판 위가 물결쳤다 (청량리역 고가, 11m 마다).
