@@ -6,6 +6,7 @@
 //   왕복 2차로는 100주년기념관 동쪽 길(횡단보도, 노란 겹선)과 학생회관 쪽 길로 갈라진다.
 // Esri z19 항공사진: 100주년기념관 동쪽 길의 아스팔트 띠 가운데가 OSM 선보다 약 2m 동쪽에 있다.
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 
 const A1 = [-319.5, -62];                     // OSM 갈래가 합쳐지는 점
 const UX = 0.88689, UZ = -0.46199;            // 진입로 방향 (정문에서 동북동)
@@ -146,7 +147,7 @@ export function buildGates(plan, terrain, opts) {
     }
     const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); pg.computeVertexNormals();
     const panel = new THREE.Mesh(pg, M('#3f7cc8', { transparent: true, opacity: 0.78, side: THREE.DoubleSide, roughness: 0.35, depthWrite: false }));
-    panel.userData.noGroundCheck = true; group.add(panel);
+    panel.userData.noGroundCheck = true; group.add(panel); splitTwoSided(panel); // 뒷면, 앞면 둘로 (twosided.js)
     const ribM = M('#e6eaec', { roughness: 0.5 }), beamM = M('#cfd4d7', { metalness: 0.3, roughness: 0.45 });
     const tube = (pts, r, m) => { const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), Math.max(4, pts.length * 2), r, 6), m); t.userData.noGroundCheck = true; t.castShadow = opts.shadows; group.add(t); };
     for (const q of K.panels) {

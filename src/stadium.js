@@ -6,6 +6,7 @@
 //   서쪽 곧은 100m 레인 5개는 북쪽 스탠드까지, 동쪽 50m 레인 5개, 북쪽 레인 너머 농구장 두 면,
 //   서쪽, 북쪽, 동쪽 계단식 스탠드. 동쪽 스탠드 뒤(맨 윗단 뒤 걷는 길 끝)는 과학기술관 쪽 길로 떨어지는 옹벽 5m.
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { boxNIXform, boxXRec, expandBoxRecs } from './boxni.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
@@ -391,6 +392,7 @@ export function buildStadium(S, terrain, opts) {
     // expandBoxRecs: 상자 표시는 한 배열에 펼쳐 적고, 다른 것은 펼친다(index 가 있으면)
     const m = new THREE.Mesh(mergeGeometries(expandBoxRecs(list).map((g) => { if (!mat.vertexColors && g.attributes.color) g.deleteAttribute('color'); if (!mat.map && g.attributes.uv) g.deleteAttribute('uv'); return g; })), mat);
     m.castShadow = opts.shadows && cast; m.receiveShadow = opts.shadows; group.add(m);
+    return m;
   };
   add(solid, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
   const metal = new THREE.MeshStandardMaterial({ color: '#2f3337', roughness: 0.5, metalness: 0.4 });
@@ -402,8 +404,9 @@ export function buildStadium(S, terrain, opts) {
   add(dug, new THREE.MeshStandardMaterial({ color: '#eceeed', roughness: 0.6 }));
   add(dugDark, new THREE.MeshStandardMaterial({ color: '#45494d', roughness: 0.8 }));
   const nt = netTexture();
-  add(nets, new THREE.MeshStandardMaterial({ map: nt, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8 }), false);
-  add(gnet, new THREE.MeshStandardMaterial({ map: nt, color: '#ffffff', transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8 }), false);
+  // 그물은 뒷면, 앞면 둘로 (twosided.js)
+  splitTwoSided(add(nets, new THREE.MeshStandardMaterial({ map: nt, transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8 }), false));
+  splitTwoSided(add(gnet, new THREE.MeshStandardMaterial({ map: nt, color: '#ffffff', transparent: true, alphaTest: 0.05, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8 }), false));
 
   // 조명탑: 기둥·받침·머리 틀·등 몸통은 회색 쇠, 등 앞 유리는 밤에 빛난다. 머리 앞에 빛 번짐, 바닥에 흰 빛
   const steel = [], housings = [], lenses = [], flares = [];

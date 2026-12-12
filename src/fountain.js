@@ -8,6 +8,7 @@
 // 위 물길은 위 광장 높이, 수반은 대로 높이라 물길 남쪽 끝에서 수반으로 물이 떨어진다 (계단과 같은 1m 남짓).
 // 물줄기(작은 분수) 여섯은 물길 가운데 줄에 둔다 (위성사진으로는 보이지 않아 대략).
 import * as THREE from 'three';
+import { splitTwoSided } from './twosided.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 
 const F = {
@@ -155,7 +156,7 @@ export function buildFountain(FP, terrain, opts = {}) {
     const pos = [a[0], yT, a[1] + nz, b[0], yT, b[1] + nz, b[0], yB, b[1] + nz + 0.18, a[0], yB, a[1] + nz + 0.18];
     const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     gg.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); gg.setIndex([0, 1, 2, 0, 2, 3]); gg.computeVertexNormals();
-    const m = new THREE.Mesh(gg, fallMat); m.name = '떨어지는물'; m.userData.noGroundCheck = true; group.add(m);
+    const m = new THREE.Mesh(gg, fallMat); m.name = '떨어지는물'; m.userData.noGroundCheck = true; group.add(m); splitTwoSided(m); // 뒷면, 앞면 둘로 (twosided.js)
   }
   // 물줄기: 물길 가운데 줄에 여섯
   const jetMat = new THREE.MeshStandardMaterial({ color: '#eef6f8', transparent: true, opacity: 0.55, roughness: 0.2, depthWrite: false });
