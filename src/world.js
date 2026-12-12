@@ -2533,6 +2533,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.95) * (0.94 + dn * 0.
 
   await paintReady(); // 담쟁이·건물 외관·바닥 그림은 그림 일꾼이 그린다 (paintjobs.js)
   await paths.ready; // 길 세모는 길 깔기 일꾼이 그동안 쌓는다 (paths.js): 첫 화면 전에 다 받는다
+  // 건물 묶음(물체 2,400여 개)은 지은 뒤 움직이지 않는다 (밖으로 내주는 것은 묶음·부딪힘 상자·이름표뿐, 이름으로 찾는 벽화도 보이기만 바꾼다).
+  // 자리 행렬을 지금 한 번 셈해 두고 프레임마다 다시 셈하지 않는다. 세상 묶음과 장면은 늘 제자리(단위 행렬)라 지금 셈한 값이 프레임마다
+  // 셈하던 값과 같다. 건물 안 것을 나중에 옮기려면 그 물체의 matrixAutoUpdate, matrixWorldAutoUpdate 를 다시 켜야 한다
+  B.group.updateMatrixWorld(true);
+  B.group.traverse((o) => { o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; });
   let lastT = 0;
   return {
     scene, terrain, grid, colliders: B.colliders, isBlocked, waters, signSpots: SG.spots, // signSpots: 가게 간판 앞 자리 (game.js 장소)
