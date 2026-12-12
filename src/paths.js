@@ -721,6 +721,14 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
   const islands = (data.islands || []).map((I) => I.pts).map((pts) => { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, z] of pts) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); } return { pts, a, b, c, d }; });
   for (const I of data.islands || []) for (const f of I.flares || []) filR.poly(f.pts, 0.35);
   const fills = (data.islands || []).flatMap((I) => (I.flares || []).filter((f) => !f.edge).map((f) => f.pts)); // 차로 사이 틈 채움: 모서리 호 경계석도 두지 않는다
+  // 길 꺾은선 상자가 점 p 의 ±61m 네모와 겹치나: 안 겹치면 어느 꼭짓점도 ±60m 안일 수 없다 (모서리 호 경계석의 near 고르기, 결과 같음).
+  // 모서리 호마다 1,556 개 길의 꼭짓점을 다 훑었다. 토막도 점에서 h 넘게 떨어진 상자면 거리 셈(Math.hypot)을 건너뛴다
+  //   RB: roads[i] 상자 (처음 물을 때 한 번 잰다. 길이가 모자라면 undefined 비교가 거짓이라 거르지 않는다)
+  let RB = null;
+  const near61 = (i, p) => {
+    if (!RB) { RB = new Float64Array(roads.length * 4); roads.forEach((o, j) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const [x, z] of o.pts) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); } RB[4 * j] = a; RB[4 * j + 1] = b; RB[4 * j + 2] = c; RB[4 * j + 3] = d; }); }
+    const k = 4 * i; return !(RB[k] > p[0] + 61 || RB[k + 1] < p[0] - 61 || RB[k + 2] > p[1] + 61 || RB[k + 3] < p[1] - 61);
+  };
   const onIsland = (x, z) => islands.some((I) => x > I.a - 0.5 && x < I.b + 0.5 && z > I.c - 0.5 && z < I.d + 0.5 && (pointInPoly(x, z, I.pts) || polyEdgeDist(x, z, I.pts) < 0.4));
   {
     const nodes = new Map(), kf = (p) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
@@ -779,8 +787,8 @@ export function buildPaths(data, terrain, opts, { paver, detail, inCampus, snowU
         filR.poly(poly, 0.35);
         if (!hasCurb(A.r) && !hasCurb(B.r)) continue;
         // 호가 다른 차도(갈래가 아닌 길) 아스팔트나 섬을 지나가는 곳은 경계석을 두지 않는다 (로터리 갈래가 촘촘한 곳)
-        const near = roads.filter((o) => o !== A.r && o !== B.r && car[o.t] && o.pts.some(([x, z]) => Math.abs(x - p[0]) < 60 && Math.abs(z - p[1]) < 60));
-        const onOther = (x, z) => onIsland(x, z) || fills.some((P) => pointInPoly(x, z, P)) || near.some((o) => { const h = widthOf(o) / 2 - 0.05; for (let i = 1; i < o.pts.length; i++) { const [ax, az] = o.pts[i - 1], [bx, bz] = o.pts[i], ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / LL)); if (Math.hypot(x - ax - ex * t, z - az - ez * t) < h) return true; } return false; });
+        const near = roads.filter((o, i) => o !== A.r && o !== B.r && car[o.t] && near61(i, p) && o.pts.some(([x, z]) => Math.abs(x - p[0]) < 60 && Math.abs(z - p[1]) < 60));
+        const onOther = (x, z) => onIsland(x, z) || fills.some((P) => pointInPoly(x, z, P)) || near.some((o) => { const h = widthOf(o) / 2 - 0.05; for (let i = 1; i < o.pts.length; i++) { const [ax, az] = o.pts[i - 1], [bx, bz] = o.pts[i]; if (x < Math.min(ax, bx) - h - 1e-6 || x > Math.max(ax, bx) + h + 1e-6 || z < Math.min(az, bz) - h - 1e-6 || z > Math.max(az, bz) + h + 1e-6) continue; const ex = bx - ax, ez = bz - az, LL = ex * ex + ez * ez || 1e-9, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / LL)); if (Math.hypot(x - ax - ex * t, z - az - ez * t) < h) return true; } return false; });
         // 호를 따라 경계석 (안쪽 R - curbW ~ R), 윗면과 양 옆면
         for (let k = 0; k < n; k++) {
           const [c0, s0] = arc[k], [c1, s1] = arc[k + 1];
